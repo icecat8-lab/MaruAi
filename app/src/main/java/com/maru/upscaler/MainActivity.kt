@@ -3,7 +3,6 @@ package com.maru.upscaler
 import android.Manifest
 import android.content.ContentValues
 import android.content.pm.PackageManager
-import android.content.res.AssetManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas as AndroidCanvas
@@ -99,18 +98,15 @@ import com.maru.upscaler.ui.IosEasing
 import com.maru.upscaler.ui.IosIconButton
 import com.maru.upscaler.ui.MaruSettingsScreen
 import com.maru.upscaler.ui.iosSpring
+import com.vva.engine.VVAEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.Locale
 import kotlin.math.max
-
-/** callback ที่ฝั่ง C++ เรียกกลับ (ชื่อเมธอด onProgress ต้องไม่เปลี่ยน) */
-fun interface MaruProgress {
-    fun onProgress(percent: Int)
-}
 
 class ResultData(
     val full: Bitmap,
@@ -158,28 +154,77 @@ class MainActivity : ComponentActivity() {
         private const val MAX_INPUT_EDGE = 1024   // ด้านยาวสุดของภาพเข้า (ผลลัพธ์ = x4)
         private const val PREVIEW_EDGE = 2048     // ขนาดภาพพรีวิวบนจอ
 
-        // รหัสโมเดล (ต้องตรงกับลำดับใน g_models ของ maru_engine.cpp)
-        private const val MODEL_ANIME = 0
-        private const val MODEL_PHOTO = 1
+        private const val CLASSIFIER_FILE = "maru-classifier.vva"
+        private const val ANIME_FILE = "maru-anime-x4.vva"
+        private const val PHOTO_FILE = "maru-x4.vva"
 
-        @Volatile
-        private var nativeLoaded = false
+        // ลำดับคลาส "อนิเมะ" ในผลลัพธ์ของ classifier (ตรวจด้วย: vva-cli classify maru-classifier.vva ภาพ.ppm)
+        private const val CLASS_ANIME = 1
+    }
 
-        init {
-            try {
-                System.loadLibrary("maru_upscaler")
-                nativeLoaded = true
-            } catch (e: UnsatisfiedLinkError) {
-                Log.e(TAG, "โหลดไลบรารี native ไม่สำเร็จ", e)
+    private val engineLock = Any()
+    private var classifierEngine: VVAEngine? = null
+    private var animeEngine: VVAEngine? = null
+    private var photoEngine: VVAEngine? = null
+
+    @Volatile
+    private var activeEngine: VVAEngine? = null
+
+    @Volatile
+    private var cancelRequested = false
+
+    /** คัดลอกโมเดลจาก assets ไปไว้ในที่เก็บของแอป (เอนจินอ่านจากไฟล์จริง) */
+    private fun modelFile(name: String): File? {
+        return try {
+            val dir = File(filesDir, "models").apply { mkdirs() }
+            val target = File(dir, name)
+            val expected = try {
+                assets.openFd(name).use { it.length }
+            } catch (e: Exception) {
+                -1L
             }
+            if (!target.exists() || (expected >= 0 && target.length() != expected)) {
+                val tmp = File(dir, "$name.tmp")
+                assets.open(name).use { input -> tmp.outputStream().use { input.copyTo(it) } }
+                if (!tmp.renameTo(target)) {
+                    tmp.copyTo(target, overwrite = true)
+                    tmp.delete()
+                }
+            }
+            target
+        } catch (e: Exception) {
+            Log.e(TAG, "คัดลอกโมเดล $name ไม่สำเร็จ", e)
+            null
         }
     }
 
-    external fun initEngineNative(assetManager: AssetManager): Int
-    external fun classifyBitmapNative(input: Bitmap): Float
-    external fun hasModelNative(modelId: Int): Boolean
-    external fun upscaleBitmapNative(input: Bitmap, output: Bitmap, modelId: Int, cb: MaruProgress?): Int
-    external fun cancelNative()
+    private fun loadEngine(fileName: String): VVAEngine? {
+        val file = modelFile(fileName) ?: return null
+        val engine = VVAEngine()
+        engine.setCacheDir(cacheDir.absolutePath)
+        if (!engine.init(file.absolutePath)) {
+            Log.e(TAG, "โหลด $fileName ไม่สำเร็จ: ${engine.lastError}")
+            engine.close()
+            return null
+        }
+        return engine
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        cancelRequested = true
+        activeEngine?.cancel()
+        Thread {
+            synchronized(engineLock) {
+                classifierEngine?.close()
+                animeEngine?.close()
+                photoEngine?.close()
+                classifierEngine = null
+                animeEngine = null
+                photoEngine = null
+            }
+        }.start()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -220,7 +265,10 @@ class MainActivity : ComponentActivity() {
                             prefs.edit().putString("app_lang", newLang).apply()
                         },
                         onUpscale = { uri, lang, onProgress -> runPipeline(uri, lang, onProgress) },
-                        onCancel = { if (nativeLoaded) cancelNative() },
+                        onCancel = {
+                            cancelRequested = true
+                            activeEngine?.cancel()
+                        },
                         onSave = { bitmap -> saveToGallery(bitmap) }
                     )
                 }
@@ -259,76 +307,82 @@ class MainActivity : ComponentActivity() {
         fun tr(th: String, en: String) = if (lang == "th") th else en
         val started = SystemClock.elapsedRealtime()
 
-        if (!nativeLoaded) {
-            return@withContext PipelineResult.Error(
-                tr("โหลดไลบรารี native ไม่สำเร็จ", "Failed to load the native library")
-            )
-        }
-
+        cancelRequested = false
         onProgress(2, tr("กำลังเริ่มระบบ AI...", "Starting AI engine..."))
-        val initCode = initEngineNative(assets)
-        if (initCode == -2) {
-            return@withContext PipelineResult.Error(
-                tr(
-                    "เครื่องนี้ไม่รองรับ Vulkan GPU ซึ่งแอปต้องใช้ในการอัปสเกล",
-                    "This device has no Vulkan GPU, which the app requires for upscaling"
-                )
-            )
-        }
-        if (initCode < 0) {
-            return@withContext PipelineResult.Error(
-                tr("เริ่มระบบ AI ไม่สำเร็จ", "Failed to start the AI engine")
-            )
-        }
 
         onProgress(5, tr("กำลังอ่านภาพ...", "Reading image..."))
         val input = decodeInput(uri)
             ?: return@withContext PipelineResult.Error(tr("อ่านภาพไม่สำเร็จ", "Cannot read the image"))
+        if (cancelRequested) return@withContext PipelineResult.Cancelled
 
-        // ---- เลือกโมเดลอัตโนมัติจากผล classifier (ทำงานเงียบๆ ไม่แสดงบนจอ) ----
-        onProgress(8, tr("กำลังวิเคราะห์ภาพ...", "Analyzing image..."))
-        val prob = classifyBitmapNative(input)   // โอกาสเป็นอนิเมะ, -1 = ไม่มี classifier
-
-        var modelId = if (prob >= 0f && prob < 0.5f) MODEL_PHOTO else MODEL_ANIME
-        // ยังไม่มีโมเดล Photo -> ใช้โมเดล Anime แทน
-        if (modelId == MODEL_PHOTO && !hasModelNative(MODEL_PHOTO)) {
-            modelId = MODEL_ANIME
-        }
-        if (!hasModelNative(modelId)) {
-            return@withContext PipelineResult.Error(
+        val out: Bitmap = synchronized(engineLock) {
+            // ---- เลือกโมเดลอัตโนมัติจากผล classifier (ทำงานเงียบๆ ไม่แสดงบนจอ) ----
+            onProgress(
+                8,
                 tr(
-                    "โหลดโมเดลอัปสเกลไม่สำเร็จ — ตรวจว่าไฟล์โมเดลใน assets เป็นฟอร์แมต NCNN",
-                    "Failed to load the upscale model — make sure the model files in assets are NCNN format"
+                    "กำลังวิเคราะห์ภาพ... (ครั้งแรกบนเครื่องอาจใช้เวลาสักครู่)",
+                    "Analyzing image... (the first run on a device may take a moment)"
                 )
             )
-        }
+            var useAnime = true
+            if (classifierEngine == null) classifierEngine = loadEngine(CLASSIFIER_FILE)
+            val result = classifierEngine?.classify(input)
+            if (result != null && result.probabilities.size > CLASS_ANIME) {
+                useAnime = result.probabilities[CLASS_ANIME] >= 0.5f
+            }
+            if (cancelRequested) return@withContext PipelineResult.Cancelled
 
-        val upscalingText = tr("กำลังอัปสเกล...", "Upscaling...")
-        onProgress(10, upscalingText)
-
-        val out = try {
-            Bitmap.createBitmap(input.width * 4, input.height * 4, Bitmap.Config.ARGB_8888)
-        } catch (e: OutOfMemoryError) {
-            return@withContext PipelineResult.Error(tr("หน่วยความจำไม่พอ", "Out of memory"))
-        }
-
-        val code = upscaleBitmapNative(input, out, modelId, MaruProgress { p ->
-            onProgress(10 + p * 85 / 100, upscalingText)
-        })
-        when (code) {
-            0 -> Unit
-            3 -> return@withContext PipelineResult.Cancelled
-            1 -> return@withContext PipelineResult.Error(tr("โมเดลยังไม่พร้อม", "Model is not ready"))
-            2 -> return@withContext PipelineResult.Error(tr("ภาพไม่ถูกต้อง", "Invalid bitmap"))
-            5 -> return@withContext PipelineResult.Error(
-                tr(
-                    "ขนาดผลลัพธ์ของโมเดลไม่ใช่ x4 — ตรวจโมเดลที่ export",
-                    "The model output is not x4 — check the exported model"
+            var engine: VVAEngine? = null
+            if (!useAnime) {
+                if (photoEngine == null) photoEngine = loadEngine(PHOTO_FILE)
+                engine = photoEngine
+            }
+            if (engine == null) {
+                if (animeEngine == null) animeEngine = loadEngine(ANIME_FILE)
+                engine = animeEngine
+            }
+            if (engine == null) {
+                return@withContext PipelineResult.Error(
+                    tr(
+                        "โหลดโมเดลอัปสเกลไม่สำเร็จ",
+                        "Failed to load the upscale model"
+                    )
                 )
-            )
-            else -> return@withContext PipelineResult.Error(
-                tr("GPU อัปสเกลล้มเหลว", "GPU upscaling failed")
-            )
+            }
+            if (!engine.hasVulkan()) {
+                return@withContext PipelineResult.Error(
+                    tr(
+                        "เครื่องนี้ไม่รองรับ Vulkan GPU ซึ่งแอปต้องใช้ในการอัปสเกล",
+                        "This device has no Vulkan GPU, which the app requires for upscaling"
+                    )
+                )
+            }
+
+            val upscalingText = tr("กำลังอัปสเกล...", "Upscaling...")
+            onProgress(10, upscalingText)
+
+            activeEngine = engine
+            val bitmap = try {
+                engine.upscale(input) { fraction ->
+                    onProgress(10 + (fraction * 85f).toInt().coerceIn(0, 85), upscalingText)
+                    !cancelRequested
+                }
+            } finally {
+                activeEngine = null
+            }
+            if (bitmap == null) {
+                if (cancelRequested) return@withContext PipelineResult.Cancelled
+                Log.e(TAG, "upscale ล้มเหลว: ${engine.lastError}")
+                val message = engine.lastError.orEmpty()
+                return@withContext PipelineResult.Error(
+                    if (message.contains("memory", ignoreCase = true)) {
+                        tr("หน่วยความจำไม่พอ", "Out of memory")
+                    } else {
+                        tr("อัปสเกลล้มเหลว", "Upscaling failed")
+                    }
+                )
+            }
+            bitmap
         }
 
         val longOut = max(out.width, out.height)

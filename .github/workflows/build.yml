@@ -36,20 +36,17 @@ jobs:
         echo "android.enableJetifier=true" >> gradle.properties
         echo "android.suppressUnsupportedCompileSdk=34" >> gradle.properties
 
-    - name: Download NCNN prebuilt (Android + Vulkan)
+    - name: Download the VVA library (AAR)
       env:
         GH_TOKEN: ${{ github.token }}
-        NCNN_TAG: ''
+        VVA_TAG: v1.5.3
       run: |
         set -e
-        mkdir -p /tmp/ncnn_dl /tmp/ncnn_x
-        gh release download ${NCNN_TAG:+$NCNN_TAG} --repo Tencent/ncnn --pattern 'ncnn-*-android-vulkan.zip' --dir /tmp/ncnn_dl
-        unzip -q /tmp/ncnn_dl/ncnn-*-android-vulkan.zip -d /tmp/ncnn_x
-        SRC="$(find /tmp/ncnn_x -mindepth 1 -maxdepth 1 -type d | head -n 1)"
-        mkdir -p app/src/main/cpp
-        rm -rf app/src/main/cpp/ncnn
-        mv "$SRC" app/src/main/cpp/ncnn
-        test -d app/src/main/cpp/ncnn/arm64-v8a/lib/cmake/ncnn
+        mkdir -p app/libs
+        gh release download "$VVA_TAG" --repo icecat8-lab/VVA --pattern 'vva-android-*.aar' --dir app/libs
+        mv app/libs/vva-android-*.aar app/libs/vva-android.aar
+        ls -l app/libs
+        unzip -l app/libs/vva-android.aar | grep -q 'jni/arm64-v8a/libvva_engine.so'
 
     - name: Generate Gradle Wrapper
       run: |
