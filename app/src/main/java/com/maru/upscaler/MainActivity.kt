@@ -99,6 +99,7 @@ import com.maru.upscaler.ui.IosIconButton
 import com.maru.upscaler.ui.MaruSettingsScreen
 import com.maru.upscaler.ui.iosSpring
 import com.vva.engine.VVAEngine
+import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -107,6 +108,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 import kotlin.math.max
+import kotlin.math.roundToInt
 
 class ResultData(
     val full: Bitmap,
@@ -210,6 +212,15 @@ class MainActivity : ComponentActivity() {
         return engine
     }
 
+    /** เตรียมเอนจินล่วงหน้าตอนเปิดแอป เพื่อไม่ให้การทดสอบ GPU ครั้งแรกมาคั่นตอนกดอัปสเกล */
+    private fun warmUpEngines() {
+        synchronized(engineLock) {
+            if (classifierEngine == null) classifierEngine = loadEngine(CLASSIFIER_FILE)
+            if (animeEngine == null) animeEngine = loadEngine(ANIME_FILE)
+            if (photoEngine == null) photoEngine = loadEngine(PHOTO_FILE)
+        }
+    }
+
     override fun onDestroy() {
         super.onDestroy()
         cancelRequested = true
@@ -234,10 +245,16 @@ class MainActivity : ComponentActivity() {
         val prefs = getSharedPreferences("maru_prefs", MODE_PRIVATE)
         val savedTheme = prefs.getInt("theme_mode", 2)
         val savedLang = prefs.getString("app_lang", "th") ?: "th"
+        val savedSpeed = prefs.getInt("speed_mode", 2)
+        val savedAiMix = prefs.getInt("ai_mix", 0)
+
+        lifecycleScope.launch(Dispatchers.Default) { warmUpEngines() }
 
         setContent {
             var themeMode by remember { mutableStateOf(savedTheme) }
             var currentLang by remember { mutableStateOf(savedLang) }
+            var speedMode by remember { mutableStateOf(savedSpeed) }
+            var aiMix by remember { mutableStateOf(savedAiMix) }
 
             val darkTheme = when (themeMode) {
                 1 -> false
@@ -263,6 +280,16 @@ class MainActivity : ComponentActivity() {
                         onLangChange = { newLang ->
                             currentLang = newLang
                             prefs.edit().putString("app_lang", newLang).apply()
+                        },
+                        speedMode = speedMode,
+                        onSpeedChange = { newSpeed ->
+                            speedMode = newSpeed
+                            prefs.edit().putInt("speed_mode", newSpeed).apply()
+                        },
+                        aiMix = aiMix,
+                        onAiMixChange = { newMix ->
+                            aiMix = newMix
+                            prefs.edit().putInt("ai_mix", newMix).apply()
                         },
                         onUpscale = { uri, lang, onProgress -> runPipeline(uri, lang, onProgress) },
                         onCancel = {
@@ -362,9 +389,16 @@ class MainActivity : ComponentActivity() {
             onProgress(10, upscalingText)
 
             activeEngine = engine
+            val upscaleStart = SystemClock.elapsedRealtime()
             val bitmap = try {
                 engine.upscale(input) { fraction ->
-                    onProgress(10 + (fraction * 85f).toInt().coerceIn(0, 85), upscalingText)
+                    var text = upscalingText
+                    if (fraction >= 0.05f) {
+                        val elapsed = (SystemClock.elapsedRealtime() - upscaleStart) / 1000f
+                        val left = (elapsed * (1f - fraction) / fraction).toInt()
+                        text = tr("กำลังอัปสเกล... เหลือประมาณ $left วินาที", "Upscaling... about $left s left")
+                    }
+                    onProgress(10 + (fraction * 85f).toInt().coerceIn(0, 85), text)
                     !cancelRequested
                 }
             } finally {
@@ -385,6 +419,16 @@ class MainActivity : ComponentActivity() {
             bitmap
         }
 
+        val aiMix = when (getSharedPreferences("maru_prefs", MODE_PRIVATE).getInt("ai_mix", 0)) {
+            1 -> 0.8f
+            2 -> 0.6f
+            else -> 1.0f
+        }
+        if (aiMix < 1.0f && !cancelRequested) {
+            onProgress(96, tr("กำลังปรับแต่งภาพ...", "Refining the image..."))
+            NativeImage.blendWithOriginal(input, out, aiMix)
+        }
+
         val longOut = max(out.width, out.height)
         val previewAfter = if (longOut > PREVIEW_EDGE) {
             val s = PREVIEW_EDGE.toFloat() / longOut
@@ -402,14 +446,23 @@ class MainActivity : ComponentActivity() {
     }
 
     /** อ่านภาพ: ลดขนาด, หมุนตาม EXIF, ทำให้เป็น ARGB_8888 ทึบแสง */
+    private fun inputEdge(): Int {
+        return when (getSharedPreferences("maru_prefs", MODE_PRIVATE).getInt("speed_mode", 2)) {
+            0 -> 512
+            1 -> 768
+            else -> MAX_INPUT_EDGE
+        }
+    }
+
     private fun decodeInput(uri: Uri): Bitmap? {
         return try {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
 
+            val edge = inputEdge()
             var sample = 1
-            while (max(bounds.outWidth, bounds.outHeight) / (sample * 2) >= MAX_INPUT_EDGE) sample *= 2
+            while (max(bounds.outWidth, bounds.outHeight) / (sample * 2) >= edge) sample *= 2
 
             val opts = BitmapFactory.Options().apply {
                 inSampleSize = sample
@@ -446,11 +499,6 @@ class MainActivity : ComponentActivity() {
                 }
                 else -> Unit
             }
-            val longEdge = max(bmp.width, bmp.height)
-            if (longEdge > MAX_INPUT_EDGE) {
-                val s = MAX_INPUT_EDGE.toFloat() / longEdge
-                m.postScale(s, s)
-            }
             if (!m.isIdentity) {
                 bmp = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
             }
@@ -465,6 +513,13 @@ class MainActivity : ComponentActivity() {
                     drawBitmap(bmp, 0f, 0f, null)
                 }
                 bmp = flat
+            }
+            val longEdge = max(bmp.width, bmp.height)
+            if (longEdge > edge) {
+                val s = edge.toFloat() / longEdge
+                val nw = (bmp.width * s).roundToInt().coerceAtLeast(1)
+                val nh = (bmp.height * s).roundToInt().coerceAtLeast(1)
+                bmp = NativeImage.resize(bmp, nw, nh) ?: Bitmap.createScaledBitmap(bmp, nw, nh, true)
             }
             bmp
         } catch (e: Exception) {
@@ -525,6 +580,10 @@ fun MainScreen(
     onThemeChange: (Int) -> Unit,
     lang: String,
     onLangChange: (String) -> Unit,
+    speedMode: Int,
+    onSpeedChange: (Int) -> Unit,
+    aiMix: Int,
+    onAiMixChange: (Int) -> Unit,
     onUpscale: suspend (Uri, String, (Int, String) -> Unit) -> PipelineResult,
     onCancel: () -> Unit,
     onSave: suspend (Bitmap) -> Boolean
@@ -712,6 +771,10 @@ fun MainScreen(
                 onThemeChange = onThemeChange,
                 lang = lang,
                 onLangChange = onLangChange,
+                speedMode = speedMode,
+                onSpeedChange = onSpeedChange,
+                aiMix = aiMix,
+                onAiMixChange = onAiMixChange,
                 onBack = { showSettings = false }
             )
         } else {

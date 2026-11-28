@@ -1,0 +1,3 @@
+native/maru_image/target/
+app/src/main/jniLibs/
+app/libs/*.aar
