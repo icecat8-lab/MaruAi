@@ -28,6 +28,17 @@ android {
         jvmTarget = '17'
     }
 
+    buildTypes {
+        release {
+            // รุ่น release ไม่ใช่ debuggable: Compose/ART เร็วกว่ารุ่น debug มาก (แอนิเมชัน, สไลเดอร์, หน้าจอ)
+            // เซ็นด้วยคีย์ debug เพื่อให้ติดตั้งจาก CI ได้เลย ไม่ต้องมี keystore
+            signingConfig signingConfigs.debug
+            debuggable false
+            minifyEnabled false
+            shrinkResources false
+        }
+    }
+
     buildFeatures {
         compose true
     }

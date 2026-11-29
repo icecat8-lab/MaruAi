@@ -93,6 +93,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.exifinterface.media.ExifInterface
+import com.maru.upscaler.ui.CalibrationScreen
 import com.maru.upscaler.ui.IosButton
 import com.maru.upscaler.ui.IosEasing
 import com.maru.upscaler.ui.IosIconButton
@@ -200,10 +201,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun loadEngine(fileName: String): VVAEngine? {
+    private fun loadEngine(fileName: String, gpu: Boolean = true): VVAEngine? {
         val file = modelFile(fileName) ?: return null
         val engine = VVAEngine()
         engine.setCacheDir(cacheDir.absolutePath)
+        // โมเดลอัปสเกลบังคับใช้ GPU: ถ้า GPU ใช้ไม่ได้ให้ error ชัดเจน แทนที่จะเงียบๆ ไปรันบน CPU ซึ่งช้ามาก
+        if (gpu) engine.setDevice(VVAEngine.DEVICE_GPU)
         if (!engine.init(file.absolutePath)) {
             Log.e(TAG, "โหลด $fileName ไม่สำเร็จ: ${engine.lastError}")
             engine.close()
@@ -214,10 +217,16 @@ class MainActivity : ComponentActivity() {
 
     /** เตรียมเอนจินล่วงหน้าตอนเปิดแอป เพื่อไม่ให้การทดสอบ GPU ครั้งแรกมาคั่นตอนกดอัปสเกล */
     private fun warmUpEngines() {
+        // โหลดทีละตัวและปล่อยล็อกคั่นระหว่างตัว: ถ้าผู้ใช้กดอัปสเกลระหว่างนี้ จะรอแค่การโหลดตัวเดียว
+        // (เดิมล็อกค้างจนโหลดครบทั้งสามโมเดล ทำให้การอัปสเกลครั้งแรกช้า)
         synchronized(engineLock) {
-            if (classifierEngine == null) classifierEngine = loadEngine(CLASSIFIER_FILE)
-            if (animeEngine == null) animeEngine = loadEngine(ANIME_FILE)
-            if (photoEngine == null) photoEngine = loadEngine(PHOTO_FILE)
+            if (!isDestroyed && classifierEngine == null) classifierEngine = loadEngine(CLASSIFIER_FILE, gpu = false)
+        }
+        synchronized(engineLock) {
+            if (!isDestroyed && animeEngine == null) animeEngine = loadEngine(ANIME_FILE)
+        }
+        synchronized(engineLock) {
+            if (!isDestroyed && photoEngine == null) photoEngine = loadEngine(PHOTO_FILE)
         }
     }
 
@@ -245,16 +254,15 @@ class MainActivity : ComponentActivity() {
         val prefs = getSharedPreferences("maru_prefs", MODE_PRIVATE)
         val savedTheme = prefs.getInt("theme_mode", 2)
         val savedLang = prefs.getString("app_lang", "th") ?: "th"
-        val savedSpeed = prefs.getInt("speed_mode", 2)
-        val savedAiMix = prefs.getInt("ai_mix", 0)
+        val alreadyCalibrated = prefs.getBoolean("calibrated", false)
 
-        lifecycleScope.launch(Dispatchers.Default) { warmUpEngines() }
+        // ครั้งแรกรอให้ผู้ใช้กดปุ่มปรับแต่งก่อน; ครั้งต่อไปเตรียมเอนจินล่วงหน้าเงียบๆ
+        if (alreadyCalibrated) lifecycleScope.launch(Dispatchers.Default) { warmUpEngines() }
 
         setContent {
             var themeMode by remember { mutableStateOf(savedTheme) }
             var currentLang by remember { mutableStateOf(savedLang) }
-            var speedMode by remember { mutableStateOf(savedSpeed) }
-            var aiMix by remember { mutableStateOf(savedAiMix) }
+            var calibrated by remember { mutableStateOf(alreadyCalibrated) }
 
             val darkTheme = when (themeMode) {
                 1 -> false
@@ -270,7 +278,16 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    MainScreen(
+                    if (!calibrated) {
+                        CalibrationScreen(
+                            lang = currentLang,
+                            onCalibrate = { onProgress -> calibrate(currentLang, onProgress) },
+                            onDone = {
+                                calibrated = true
+                                prefs.edit().putBoolean("calibrated", true).apply()
+                            }
+                        )
+                    } else MainScreen(
                         themeMode = themeMode,
                         onThemeChange = { newTheme ->
                             themeMode = newTheme
@@ -281,15 +298,12 @@ class MainActivity : ComponentActivity() {
                             currentLang = newLang
                             prefs.edit().putString("app_lang", newLang).apply()
                         },
-                        speedMode = speedMode,
-                        onSpeedChange = { newSpeed ->
-                            speedMode = newSpeed
-                            prefs.edit().putInt("speed_mode", newSpeed).apply()
-                        },
-                        aiMix = aiMix,
-                        onAiMixChange = { newMix ->
-                            aiMix = newMix
-                            prefs.edit().putInt("ai_mix", newMix).apply()
+                        onRecalibrate = {
+                            lifecycleScope.launch {
+                                resetCalibration()
+                                prefs.edit().putBoolean("calibrated", false).apply()
+                                calibrated = false
+                            }
                         },
                         onUpscale = { uri, lang, onProgress -> runPipeline(uri, lang, onProgress) },
                         onCancel = {
@@ -324,6 +338,71 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // ------------------------------------------------------------- calibrate
+
+    /**
+     * ปรับแต่งเครื่อง: โหลดทุกโมเดลเพื่อให้ VVA ทดสอบ GPU และเลือก kernel ที่เร็วที่สุดเอง
+     * (ผลถูกจำไว้ในแคช) คืนค่า null เมื่อสำเร็จ หรือข้อความ error
+     */
+    private suspend fun calibrate(lang: String, onProgress: (Int, String) -> Unit): String? =
+        withContext(Dispatchers.Default) {
+            fun tr(th: String, en: String) = if (lang == "th") th else en
+            synchronized(engineLock) {
+                onProgress(5, tr("กำลังเตรียมระบบ...", "Preparing..."))
+                if (classifierEngine == null) classifierEngine = loadEngine(CLASSIFIER_FILE, gpu = false)
+                if (classifierEngine == null) {
+                    return@withContext tr("โหลดโมเดลวิเคราะห์ภาพไม่สำเร็จ", "Failed to load the image classifier")
+                }
+
+                onProgress(30, tr("กำลังทดสอบ GPU (โมเดลอนิเมะ)...", "Testing the GPU (anime model)..."))
+                if (animeEngine == null) animeEngine = loadEngine(ANIME_FILE)
+                val anime = animeEngine
+                    ?: return@withContext tr("โหลดโมเดลอัปสเกลไม่สำเร็จ", "Failed to load the upscale model")
+                if (!anime.hasVulkan()) {
+                    return@withContext tr(
+                        "เครื่องนี้ไม่รองรับ Vulkan GPU ซึ่งแอปต้องใช้ในการอัปสเกล",
+                        "This device has no Vulkan GPU, which the app requires for upscaling"
+                    )
+                }
+                if (!anime.gpuStatus.startsWith("active")) {
+                    Log.e(TAG, "GPU ไม่พร้อม: ${anime.gpuStatus}")
+                    return@withContext tr(
+                        "ใช้ GPU ไม่ได้: ${anime.gpuStatus.take(120)}",
+                        "The GPU cannot be used: ${anime.gpuStatus.take(120)}"
+                    )
+                }
+
+                onProgress(65, tr("กำลังทดสอบ GPU (โมเดลภาพถ่าย)...", "Testing the GPU (photo model)..."))
+                if (photoEngine == null) photoEngine = loadEngine(PHOTO_FILE)
+                val photo = photoEngine
+                    ?: return@withContext tr("โหลดโมเดลอัปสเกลไม่สำเร็จ", "Failed to load the upscale model")
+                if (!photo.gpuStatus.startsWith("active")) {
+                    Log.e(TAG, "GPU ไม่พร้อม: ${photo.gpuStatus}")
+                    return@withContext tr(
+                        "ใช้ GPU ไม่ได้: ${photo.gpuStatus.take(120)}",
+                        "The GPU cannot be used: ${photo.gpuStatus.take(120)}"
+                    )
+                }
+            }
+            onProgress(100, tr("เสร็จสิ้น", "Done"))
+            null
+        }
+
+    /** ล้างผลปรับแต่งเดิม (ผลทดสอบ GPU ในแคช + เอนจินที่โหลดอยู่) เพื่อปรับแต่งใหม่ตั้งแต่ต้น */
+    private suspend fun resetCalibration() = withContext(Dispatchers.Default) {
+        synchronized(engineLock) {
+            classifierEngine?.close()
+            animeEngine?.close()
+            photoEngine?.close()
+            classifierEngine = null
+            animeEngine = null
+            photoEngine = null
+        }
+        cacheDir.listFiles()?.forEach {
+            if (it.name.endsWith(".gpucfg") || it.name.endsWith(".gpuprobe")) it.delete()
+        }
+    }
+
     // ---------------------------------------------------------------- pipeline
 
     private suspend fun runPipeline(
@@ -352,7 +431,7 @@ class MainActivity : ComponentActivity() {
                 )
             )
             var useAnime = true
-            if (classifierEngine == null) classifierEngine = loadEngine(CLASSIFIER_FILE)
+            if (classifierEngine == null) classifierEngine = loadEngine(CLASSIFIER_FILE, gpu = false)
             val result = classifierEngine?.classify(input)
             if (result != null && result.probabilities.size > CLASS_ANIME) {
                 useAnime = result.probabilities[CLASS_ANIME] >= 0.5f
@@ -406,27 +485,22 @@ class MainActivity : ComponentActivity() {
             }
             if (bitmap == null) {
                 if (cancelRequested) return@withContext PipelineResult.Cancelled
-                Log.e(TAG, "upscale ล้มเหลว: ${engine.lastError}")
+                Log.e(TAG, "upscale ล้มเหลว: ${engine.lastError} | GPU: ${engine.gpuStatus}")
                 val message = engine.lastError.orEmpty()
                 return@withContext PipelineResult.Error(
                     if (message.contains("memory", ignoreCase = true)) {
                         tr("หน่วยความจำไม่พอ", "Out of memory")
+                    } else if (message.contains("GPU", ignoreCase = true)) {
+                        tr(
+                            "ใช้ GPU ไม่ได้ ลองล้างแคชของแอปแล้วเปิดใหม่",
+                            "The GPU is unavailable. Clear the app cache and reopen"
+                        )
                     } else {
                         tr("อัปสเกลล้มเหลว", "Upscaling failed")
                     }
                 )
             }
             bitmap
-        }
-
-        val aiMix = when (getSharedPreferences("maru_prefs", MODE_PRIVATE).getInt("ai_mix", 0)) {
-            1 -> 0.8f
-            2 -> 0.6f
-            else -> 1.0f
-        }
-        if (aiMix < 1.0f && !cancelRequested) {
-            onProgress(96, tr("กำลังปรับแต่งภาพ...", "Refining the image..."))
-            NativeImage.blendWithOriginal(input, out, aiMix)
         }
 
         val longOut = max(out.width, out.height)
@@ -446,21 +520,13 @@ class MainActivity : ComponentActivity() {
     }
 
     /** อ่านภาพ: ลดขนาด, หมุนตาม EXIF, ทำให้เป็น ARGB_8888 ทึบแสง */
-    private fun inputEdge(): Int {
-        return when (getSharedPreferences("maru_prefs", MODE_PRIVATE).getInt("speed_mode", 2)) {
-            0 -> 512
-            1 -> 768
-            else -> MAX_INPUT_EDGE
-        }
-    }
-
     private fun decodeInput(uri: Uri): Bitmap? {
         return try {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
 
-            val edge = inputEdge()
+            val edge = MAX_INPUT_EDGE
             var sample = 1
             while (max(bounds.outWidth, bounds.outHeight) / (sample * 2) >= edge) sample *= 2
 
@@ -580,10 +646,7 @@ fun MainScreen(
     onThemeChange: (Int) -> Unit,
     lang: String,
     onLangChange: (String) -> Unit,
-    speedMode: Int,
-    onSpeedChange: (Int) -> Unit,
-    aiMix: Int,
-    onAiMixChange: (Int) -> Unit,
+    onRecalibrate: () -> Unit,
     onUpscale: suspend (Uri, String, (Int, String) -> Unit) -> PipelineResult,
     onCancel: () -> Unit,
     onSave: suspend (Bitmap) -> Boolean
@@ -771,10 +834,7 @@ fun MainScreen(
                 onThemeChange = onThemeChange,
                 lang = lang,
                 onLangChange = onLangChange,
-                speedMode = speedMode,
-                onSpeedChange = onSpeedChange,
-                aiMix = aiMix,
-                onAiMixChange = onAiMixChange,
+                onRecalibrate = onRecalibrate,
                 onBack = { showSettings = false }
             )
         } else {

@@ -43,10 +43,7 @@ fun MaruSettingsScreen(
     onThemeChange: (Int) -> Unit,
     lang: String,
     onLangChange: (String) -> Unit,
-    speedMode: Int,
-    onSpeedChange: (Int) -> Unit,
-    aiMix: Int,
-    onAiMixChange: (Int) -> Unit,
+    onRecalibrate: () -> Unit,
     onBack: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
@@ -54,25 +51,11 @@ fun MaruSettingsScreen(
 
     var langMenuOpen by remember { mutableStateOf(false) }
     var themeMenuOpen by remember { mutableStateOf(false) }
-    var speedMenuOpen by remember { mutableStateOf(false) }
-    var aiMixMenuOpen by remember { mutableStateOf(false) }
 
     val themeLabel = when (themeMode) {
         1 -> tr("สว่าง", "Light")
         2 -> tr("มืด", "Dark")
         else -> tr("ตามระบบ", "System")
-    }
-
-    val speedLabel = when (speedMode) {
-        0 -> tr("เร็ว", "Fast")
-        1 -> tr("สมดุล", "Balanced")
-        else -> tr("คุณภาพสูง", "High quality")
-    }
-
-    val aiMixLabel = when (aiMix) {
-        1 -> "80%"
-        2 -> "60%"
-        else -> "100%"
     }
 
     Surface(modifier = Modifier.fillMaxSize(), color = cs.background) {
@@ -144,45 +127,25 @@ fun MaruSettingsScreen(
                         onSelect = { onThemeChange(it.toInt()) }
                     )
 
-                    Divider(
-                        color = cs.surfaceVariant,
-                        thickness = 0.5.dp,
-                        modifier = Modifier.padding(start = 16.dp)
-                    )
+                }
+            }
 
-                    SettingRow(
-                        title = tr("ความเร็ว / คุณภาพ", "Speed / quality"),
-                        value = speedLabel,
-                        expanded = speedMenuOpen,
-                        onExpandedChange = { speedMenuOpen = it },
-                        options = listOf(
-                            "0" to tr("เร็ว (ผลลัพธ์ ~2048 px)", "Fast (~2048 px output)"),
-                            "1" to tr("สมดุล (ผลลัพธ์ ~3072 px)", "Balanced (~3072 px output)"),
-                            "2" to tr("คุณภาพสูง (ผลลัพธ์ ~4096 px)", "High quality (~4096 px output)")
-                        ),
-                        selectedKey = speedMode.toString(),
-                        onSelect = { onSpeedChange(it.toInt()) }
-                    )
+            Spacer(modifier = Modifier.height(16.dp))
 
-                    Divider(
-                        color = cs.surfaceVariant,
-                        thickness = 0.5.dp,
-                        modifier = Modifier.padding(start = 16.dp)
-                    )
-
-                    SettingRow(
-                        title = tr("ความแรงของ AI", "AI strength"),
-                        value = aiMixLabel,
-                        expanded = aiMixMenuOpen,
-                        onExpandedChange = { aiMixMenuOpen = it },
-                        options = listOf(
-                            "0" to tr("100% (ค่าเดิม คมที่สุด)", "100% (default, sharpest)"),
-                            "1" to tr("80% (ผสมภาพต้นฉบับเล็กน้อย)", "80% (a little of the original)"),
-                            "2" to tr("60% (นุ่มนวล ลดความเป็นพลาสติก)", "60% (softer, less artificial)")
-                        ),
-                        selectedKey = aiMix.toString(),
-                        onSelect = { onAiMixChange(it.toInt()) }
-                    )
+            Card(
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = cs.surface),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .iosClickable(pressedScale = 1f) { onRecalibrate() }
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(tr("ปรับแต่งเครื่องใหม่", "Calibrate again"), fontSize = 16.sp, color = cs.onSurface)
                 }
             }
         }
