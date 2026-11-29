@@ -44,6 +44,7 @@ fun MaruSettingsScreen(
     lang: String,
     onLangChange: (String) -> Unit,
     onRecalibrate: () -> Unit,
+    diagnostics: () -> String,
     onBack: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
@@ -148,6 +149,29 @@ fun MaruSettingsScreen(
                     Text(tr("ปรับแต่งเครื่องใหม่", "Calibrate again"), fontSize = 16.sp, color = cs.onSurface)
                 }
             }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Text(
+                text = tr("ข้อมูลระบบ", "SYSTEM INFO"),
+                fontSize = 12.sp,
+                color = cs.onSurfaceVariant,
+                modifier = Modifier.padding(start = 8.dp, bottom = 6.dp)
+            )
+            Card(
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = cs.surface),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                val info = remember { diagnostics() }
+                Text(
+                    text = info,
+                    fontSize = 12.sp,
+                    color = cs.onSurfaceVariant,
+                    modifier = Modifier.padding(16.dp)
+                )
+            }
+            Spacer(modifier = Modifier.height(24.dp))
         }
     }
 }

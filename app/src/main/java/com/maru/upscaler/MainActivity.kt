@@ -110,6 +110,7 @@ import java.io.File
 import java.util.Locale
 import kotlin.math.max
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 class ResultData(
     val full: Bitmap,
@@ -156,6 +157,15 @@ class MainActivity : ComponentActivity() {
         private const val TAG = "MaruUpscaler"
         private const val MAX_INPUT_EDGE = 1024   // ด้านยาวสุดของภาพเข้า (ผลลัพธ์ = x4)
         private const val PREVIEW_EDGE = 2048     // ขนาดภาพพรีวิวบนจอ
+
+        // ขนาดภาพเข้าเลือกอัตโนมัติจากความเร็ว GPU ที่วัดตอนปรับแต่งเครื่อง:
+        // ใหญ่ที่สุดที่คาดว่าจะเสร็จภายใน TARGET_SECONDS (ไม่ต่ำกว่า MIN, ไม่เกิน MAX)
+        private const val BENCH_EDGE = 288
+        private const val BENCH_PAD = 16          // เท่ากับ tile padding ค่าเริ่มต้นของ VVA
+        private val BENCH_TILES = intArrayOf(96, 128, 192, 256)
+        private const val TARGET_SECONDS = 50.0
+        private const val MIN_INPUT_PIXELS = 512 * 512
+        private const val MAX_INPUT_PIXELS = 1024 * 1024
 
         private const val CLASSIFIER_FILE = "maru-classifier.vva"
         private const val ANIME_FILE = "maru-anime-x4.vva"
@@ -206,7 +216,11 @@ class MainActivity : ComponentActivity() {
         val engine = VVAEngine()
         engine.setCacheDir(cacheDir.absolutePath)
         // โมเดลอัปสเกลบังคับใช้ GPU: ถ้า GPU ใช้ไม่ได้ให้ error ชัดเจน แทนที่จะเงียบๆ ไปรันบน CPU ซึ่งช้ามาก
-        if (gpu) engine.setDevice(VVAEngine.DEVICE_GPU)
+        if (gpu) {
+            engine.setDevice(VVAEngine.DEVICE_GPU)
+            // tile ที่วัดได้ตอนปรับแต่งเครื่อง (GPU มือถือมักเร็วกว่าเมื่อใช้ tile เล็ก ไม่ใช่ใหญ่สุดเท่าที่หน่วยความจำพอ)
+            if (tunedTile > 0) engine.setTileSize(tunedTile)
+        }
         if (!engine.init(file.absolutePath)) {
             Log.e(TAG, "โหลด $fileName ไม่สำเร็จ: ${engine.lastError}")
             engine.close()
@@ -255,6 +269,8 @@ class MainActivity : ComponentActivity() {
         val savedTheme = prefs.getInt("theme_mode", 2)
         val savedLang = prefs.getString("app_lang", "th") ?: "th"
         val alreadyCalibrated = prefs.getBoolean("calibrated", false)
+        inputPixelBudget = prefs.getInt("max_pixels", MAX_INPUT_PIXELS)
+        tunedTile = prefs.getInt("tile", 0)
 
         // ครั้งแรกรอให้ผู้ใช้กดปุ่มปรับแต่งก่อน; ครั้งต่อไปเตรียมเอนจินล่วงหน้าเงียบๆ
         if (alreadyCalibrated) lifecycleScope.launch(Dispatchers.Default) { warmUpEngines() }
@@ -298,6 +314,7 @@ class MainActivity : ComponentActivity() {
                             currentLang = newLang
                             prefs.edit().putString("app_lang", newLang).apply()
                         },
+                        diagnostics = { diagnosticsText(currentLang) },
                         onRecalibrate = {
                             lifecycleScope.launch {
                                 resetCalibration()
@@ -338,6 +355,32 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // ------------------------------------------------------------ diagnostics
+
+    @Volatile private var lastRunInfo: String = ""
+
+    /** จำนวนพิกเซลสูงสุดของภาพเข้า (ปรับอัตโนมัติตอนปรับแต่งเครื่อง) */
+    @Volatile private var inputPixelBudget: Int = MAX_INPUT_PIXELS
+
+    /** ขนาด tile ที่วัดได้ว่าเร็วที่สุดบนเครื่องนี้ (0 = ให้ VVA เลือกเอง) */
+    @Volatile private var tunedTile: Int = 0
+
+    /** ข้อความสถานะระบบสำหรับหน้าตั้งค่า (ให้ผู้ใช้แคปหน้าจอส่งมาวิเคราะห์ความช้าได้) */
+    private fun diagnosticsText(lang: String): String {
+        fun tr(th: String, en: String) = if (lang == "th") th else en
+        val sb = StringBuilder()
+        sb.append(tr("โมเดลอนิเมะ: ", "Anime model: "))
+            .append(animeEngine?.gpuStatus ?: tr("ยังไม่ได้โหลด", "not loaded")).append('\n')
+        sb.append(tr("โมเดลภาพถ่าย: ", "Photo model: "))
+            .append(photoEngine?.gpuStatus ?: tr("ยังไม่ได้โหลด", "not loaded")).append('\n')
+        sb.append("tile: ").append(if (tunedTile > 0) tunedTile.toString() else "auto").append('\n')
+        sb.append(tr("ภาพเข้าสูงสุด: ", "Max input: "))
+            .append("%.2f MP".format(inputPixelBudget / 1_000_000.0)).append('\n')
+        sb.append(tr("ครั้งล่าสุด: ", "Last run: "))
+            .append(lastRunInfo.ifEmpty { tr("ยังไม่เคยอัปสเกล", "no upscale yet") })
+        return sb.toString()
+    }
+
     // ------------------------------------------------------------- calibrate
 
     /**
@@ -372,7 +415,45 @@ class MainActivity : ComponentActivity() {
                     )
                 }
 
-                onProgress(65, tr("กำลังทดสอบ GPU (โมเดลภาพถ่าย)...", "Testing the GPU (photo model)..."))
+                val probe = Bitmap.createBitmap(BENCH_EDGE, BENCH_EDGE, Bitmap.Config.ARGB_8888)
+                probe.eraseColor(0xFF808080.toInt())
+                // ลองทีละขนาด tile: รอบแรกให้ระบบเตรียมตัว รอบสองจับเวลา แล้วเทียบ "เวลาต่อพิกเซลของภาพจริง"
+                // โดยคิดส่วนที่ tile ซ้อนกันตรงขอบเข้าไปด้วย (ไม่ให้ภาพทดสอบเล็กเอนเอียงไปทาง tile ใหญ่)
+                var bestTile = 0
+                var bestPerPixel = Double.MAX_VALUE
+                for ((i, t) in BENCH_TILES.withIndex()) {
+                    onProgress(50 + i * 6, tr("กำลังวัดความเร็ว GPU (tile $t)...", "Measuring GPU speed (tile $t)..."))
+                    anime.setTileSize(t)
+                    if (anime.upscale(probe) { _ -> true } == null) continue
+                    val runStart = SystemClock.elapsedRealtime()
+                    val runOut = anime.upscale(probe) { _ -> true } ?: continue
+                    val seconds = (SystemClock.elapsedRealtime() - runStart) / 1000.0
+                    runOut.recycle()
+                    val region = minOf(BENCH_EDGE, t + 2 * BENCH_PAD)
+                    val tilesPerSide = (BENCH_EDGE + t - 1) / t
+                    val perRegionPixel = seconds.coerceAtLeast(0.001) / (tilesPerSide.toDouble() * tilesPerSide * region * region)
+                    val overlap = (t + 2.0 * BENCH_PAD) / t
+                    val perPixel = perRegionPixel * overlap * overlap
+                    Log.i(TAG, "bench tile $t: %.2f s -> %.3g s/px".format(seconds, perPixel))
+                    if (perPixel < bestPerPixel) {
+                        bestPerPixel = perPixel
+                        bestTile = t
+                    }
+                }
+                probe.recycle()
+                if (bestTile == 0) {
+                    return@withContext tr("วัดความเร็ว GPU ไม่สำเร็จ", "Failed to measure the GPU speed")
+                }
+                anime.setTileSize(bestTile)
+                tunedTile = bestTile
+                val budget = (TARGET_SECONDS / bestPerPixel).toLong()
+                    .coerceIn(MIN_INPUT_PIXELS.toLong(), MAX_INPUT_PIXELS.toLong()).toInt()
+                inputPixelBudget = budget
+                getSharedPreferences("maru_prefs", MODE_PRIVATE).edit()
+                    .putInt("max_pixels", budget).putInt("tile", bestTile).apply()
+                Log.i(TAG, "bench -> tile $bestTile, budget $budget px")
+
+                onProgress(75, tr("กำลังทดสอบ GPU (โมเดลภาพถ่าย)...", "Testing the GPU (photo model)..."))
                 if (photoEngine == null) photoEngine = loadEngine(PHOTO_FILE)
                 val photo = photoEngine
                     ?: return@withContext tr("โหลดโมเดลอัปสเกลไม่สำเร็จ", "Failed to load the upscale model")
@@ -398,6 +479,7 @@ class MainActivity : ComponentActivity() {
             animeEngine = null
             photoEngine = null
         }
+        tunedTile = 0
         cacheDir.listFiles()?.forEach {
             if (it.name.endsWith(".gpucfg") || it.name.endsWith(".gpuprobe")) it.delete()
         }
@@ -482,6 +564,13 @@ class MainActivity : ComponentActivity() {
                 }
             } finally {
                 activeEngine = null
+            }
+            val upscaleSeconds = (SystemClock.elapsedRealtime() - upscaleStart) / 1000.0
+            if (bitmap != null) {
+                lastRunInfo = "${input.width}x${input.height} -> ${bitmap.width}x${bitmap.height}, " +
+                    "%.1f s, ".format(upscaleSeconds) +
+                    (if (engine.lastDevice == VVAEngine.DEVICE_GPU) "GPU" else "CPU") +
+                    (if (engine === photoEngine) ", photo" else ", anime")
             }
             if (bitmap == null) {
                 if (cancelRequested) return@withContext PipelineResult.Cancelled
@@ -581,8 +670,11 @@ class MainActivity : ComponentActivity() {
                 bmp = flat
             }
             val longEdge = max(bmp.width, bmp.height)
-            if (longEdge > edge) {
-                val s = edge.toFloat() / longEdge
+            var s = 1f
+            if (longEdge > edge) s = edge.toFloat() / longEdge
+            val area = bmp.width.toDouble() * bmp.height * s * s
+            if (area > inputPixelBudget) s *= sqrt(inputPixelBudget / area).toFloat()
+            if (s < 1f) {
                 val nw = (bmp.width * s).roundToInt().coerceAtLeast(1)
                 val nh = (bmp.height * s).roundToInt().coerceAtLeast(1)
                 bmp = NativeImage.resize(bmp, nw, nh) ?: Bitmap.createScaledBitmap(bmp, nw, nh, true)
@@ -647,6 +739,7 @@ fun MainScreen(
     lang: String,
     onLangChange: (String) -> Unit,
     onRecalibrate: () -> Unit,
+    diagnostics: () -> String,
     onUpscale: suspend (Uri, String, (Int, String) -> Unit) -> PipelineResult,
     onCancel: () -> Unit,
     onSave: suspend (Bitmap) -> Boolean
@@ -835,6 +928,7 @@ fun MainScreen(
                 lang = lang,
                 onLangChange = onLangChange,
                 onRecalibrate = onRecalibrate,
+                diagnostics = diagnostics,
                 onBack = { showSettings = false }
             )
         } else {
