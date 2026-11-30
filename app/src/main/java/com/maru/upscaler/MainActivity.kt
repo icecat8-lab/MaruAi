@@ -160,7 +160,6 @@ class MainActivity : ComponentActivity() {
 
         // ขนาดภาพเข้าเลือกอัตโนมัติจากความเร็ว GPU ที่วัดตอนปรับแต่งเครื่อง:
         // ใหญ่ที่สุดที่คาดว่าจะเสร็จภายใน TARGET_SECONDS (ไม่ต่ำกว่า MIN, ไม่เกิน MAX)
-        private const val BENCH_EDGE = 288
         private const val BENCH_PAD = 16          // เท่ากับ tile padding ค่าเริ่มต้นของ VVA
         private val BENCH_TILES = intArrayOf(96, 128, 192, 256)
         private const val TARGET_SECONDS = 50.0
@@ -415,23 +414,29 @@ class MainActivity : ComponentActivity() {
                     )
                 }
 
-                val probe = Bitmap.createBitmap(BENCH_EDGE, BENCH_EDGE, Bitmap.Config.ARGB_8888)
-                probe.eraseColor(0xFF808080.toInt())
-                // ลองทีละขนาด tile: รอบแรกให้ระบบเตรียมตัว รอบสองจับเวลา แล้วเทียบ "เวลาต่อพิกเซลของภาพจริง"
-                // โดยคิดส่วนที่ tile ซ้อนกันตรงขอบเข้าไปด้วย (ไม่ให้ภาพทดสอบเล็กเอนเอียงไปทาง tile ใหญ่)
+                // อุ่นเครื่องด้วยภาพเล็กหนึ่งรอบ (GPU มือถือปรับความถี่ตามภาระงาน)
+                Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).let { warm ->
+                    warm.eraseColor(0xFF808080.toInt())
+                    anime.upscale(warm) { _ -> true }?.recycle()
+                    warm.recycle()
+                }
+                // ลองทีละขนาด tile โดยใช้ภาพทดสอบขนาดเท่า "หนึ่ง tile พร้อม padding" พอดี (ไม่ต้องวัดซ้ำหลายรอบ)
+                // แล้วคิดเวลาต่อพิกเซลของภาพจริง รวมส่วนที่ tile ซ้อนกันตรงขอบ
                 var bestTile = 0
                 var bestPerPixel = Double.MAX_VALUE
                 for ((i, t) in BENCH_TILES.withIndex()) {
-                    onProgress(50 + i * 6, tr("กำลังวัดความเร็ว GPU (tile $t)...", "Measuring GPU speed (tile $t)..."))
-                    anime.setTileSize(t)
-                    if (anime.upscale(probe) { _ -> true } == null) continue
+                    onProgress(50 + i * 5, tr("กำลังวัดความเร็ว GPU (tile $t)...", "Measuring GPU speed (tile $t)..."))
+                    val side = t + 2 * BENCH_PAD
+                    val probe = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
+                    probe.eraseColor(0xFF808080.toInt())
+                    anime.setTileSize(side) // ภาพ = หนึ่ง region พอดี จึงไม่ถูกแบ่ง tile
                     val runStart = SystemClock.elapsedRealtime()
-                    val runOut = anime.upscale(probe) { _ -> true } ?: continue
+                    val runOut = anime.upscale(probe) { _ -> true }
                     val seconds = (SystemClock.elapsedRealtime() - runStart) / 1000.0
+                    probe.recycle()
+                    if (runOut == null) continue
                     runOut.recycle()
-                    val region = minOf(BENCH_EDGE, t + 2 * BENCH_PAD)
-                    val tilesPerSide = (BENCH_EDGE + t - 1) / t
-                    val perRegionPixel = seconds.coerceAtLeast(0.001) / (tilesPerSide.toDouble() * tilesPerSide * region * region)
+                    val perRegionPixel = seconds.coerceAtLeast(0.001) / (side.toDouble() * side)
                     val overlap = (t + 2.0 * BENCH_PAD) / t
                     val perPixel = perRegionPixel * overlap * overlap
                     Log.i(TAG, "bench tile $t: %.2f s -> %.3g s/px".format(seconds, perPixel))
@@ -440,7 +445,6 @@ class MainActivity : ComponentActivity() {
                         bestTile = t
                     }
                 }
-                probe.recycle()
                 if (bestTile == 0) {
                     return@withContext tr("วัดความเร็ว GPU ไม่สำเร็จ", "Failed to measure the GPU speed")
                 }

@@ -39,7 +39,7 @@ jobs:
     - name: Download the VVA library (AAR)
       env:
         GH_TOKEN: ${{ github.token }}
-        VVA_TAG: v1.5.4
+        VVA_TAG: v1.5.5
       run: |
         set -e
         mkdir -p app/libs
