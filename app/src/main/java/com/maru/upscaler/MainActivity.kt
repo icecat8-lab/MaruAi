@@ -356,6 +356,19 @@ class MainActivity : ComponentActivity() {
 
     // ------------------------------------------------------------ diagnostics
 
+    /** สรุปเวลาต่อ tile: tile แรก/สุดท้าย (ถ้าช้าลงเรื่อยๆ แสดงว่าเครื่องร้อน ถ้าช้าสม่ำเสมอแสดงว่า kernel ช้า) */
+    private fun tileSummary(start: Long, stamps: List<Long>): String {
+        if (stamps.size < 2) return ""
+        val first = (stamps.first() - start) / 1000.0
+        val last = (stamps.last() - stamps[stamps.size - 2]) / 1000.0
+        val half = stamps.size / 2
+        val firstHalf = (stamps[half - 1] - start) / 1000.0 / half
+        val secondHalf = (stamps.last() - stamps[half - 1]) / 1000.0 / (stamps.size - half)
+        return ", %d tiles, first %.0f s, last %.0f s, avg %.0f s -> %.0f s".format(stamps.size, first, last, firstHalf, secondHalf)
+    }
+
+    @Volatile private var benchInfo: String = ""
+
     @Volatile private var lastRunInfo: String = ""
 
     /** จำนวนพิกเซลสูงสุดของภาพเข้า (ปรับอัตโนมัติตอนปรับแต่งเครื่อง) */
@@ -373,6 +386,7 @@ class MainActivity : ComponentActivity() {
         sb.append(tr("โมเดลภาพถ่าย: ", "Photo model: "))
             .append(photoEngine?.gpuStatus ?: tr("ยังไม่ได้โหลด", "not loaded")).append('\n')
         sb.append("tile: ").append(if (tunedTile > 0) tunedTile.toString() else "auto").append('\n')
+        if (benchInfo.isNotEmpty()) sb.append("bench: ").append(benchInfo).append('\n')
         sb.append(tr("ภาพเข้าสูงสุด: ", "Max input: "))
             .append("%.2f MP".format(inputPixelBudget / 1_000_000.0)).append('\n')
         sb.append(tr("ครั้งล่าสุด: ", "Last run: "))
@@ -424,11 +438,12 @@ class MainActivity : ComponentActivity() {
                 // แล้วคิดเวลาต่อพิกเซลของภาพจริง รวมส่วนที่ tile ซ้อนกันตรงขอบ
                 var bestTile = 0
                 var bestPerPixel = Double.MAX_VALUE
+                val benchNotes = StringBuilder()
                 for ((i, t) in BENCH_TILES.withIndex()) {
                     onProgress(50 + i * 5, tr("กำลังวัดความเร็ว GPU (tile $t)...", "Measuring GPU speed (tile $t)..."))
                     val side = t + 2 * BENCH_PAD
                     val probe = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
-                    probe.eraseColor(0xFF808080.toInt())
+                    probe.setPixels(texturedPixels(side), 0, side, 0, 0, side, side)
                     anime.setTileSize(side) // ภาพ = หนึ่ง region พอดี จึงไม่ถูกแบ่ง tile
                     val runStart = SystemClock.elapsedRealtime()
                     val runOut = anime.upscale(probe) { _ -> true }
@@ -440,6 +455,7 @@ class MainActivity : ComponentActivity() {
                     val overlap = (t + 2.0 * BENCH_PAD) / t
                     val perPixel = perRegionPixel * overlap * overlap
                     Log.i(TAG, "bench tile $t: %.2f s -> %.3g s/px".format(seconds, perPixel))
+                    benchNotes.append("%d=%.1fs ".format(t, seconds))
                     if (perPixel < bestPerPixel) {
                         bestPerPixel = perPixel
                         bestTile = t
@@ -448,6 +464,7 @@ class MainActivity : ComponentActivity() {
                 if (bestTile == 0) {
                     return@withContext tr("วัดความเร็ว GPU ไม่สำเร็จ", "Failed to measure the GPU speed")
                 }
+                benchInfo = benchNotes.toString().trim()
                 anime.setTileSize(bestTile)
                 tunedTile = bestTile
                 val budget = (TARGET_SECONDS / bestPerPixel).toLong()
@@ -472,6 +489,23 @@ class MainActivity : ComponentActivity() {
             onProgress(100, tr("เสร็จสิ้น", "Done"))
             null
         }
+
+    /** ภาพทดสอบที่มีลายและสัญญาณรบกวน (ใกล้ภาพจริงกว่าภาพสีเทาเรียบ) */
+    private fun texturedPixels(side: Int): IntArray {
+        val px = IntArray(side * side)
+        var seed = 12345
+        for (y in 0 until side) {
+            for (x in 0 until side) {
+                seed = seed * 1103515245 + 12345
+                val noise = (seed ushr 16) and 0x3F
+                val r = ((x * 255 / side) + noise).coerceIn(0, 255)
+                val g = ((y * 255 / side) + noise).coerceIn(0, 255)
+                val b = (((x / 8 + y / 8) and 1) * 120 + noise).coerceIn(0, 255)
+                px[y * side + x] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+            }
+        }
+        return px
+    }
 
     /** ล้างผลปรับแต่งเดิม (ผลทดสอบ GPU ในแคช + เอนจินที่โหลดอยู่) เพื่อปรับแต่งใหม่ตั้งแต่ต้น */
     private suspend fun resetCalibration() = withContext(Dispatchers.Default) {
@@ -555,8 +589,10 @@ class MainActivity : ComponentActivity() {
 
             activeEngine = engine
             val upscaleStart = SystemClock.elapsedRealtime()
+            val tileStamps = ArrayList<Long>() // เวลาที่แต่ละ tile เสร็จ ใช้ดูว่าช้าสม่ำเสมอหรือช้าลงเรื่อยๆ (เครื่องร้อน)
             val bitmap = try {
                 engine.upscale(input) { fraction ->
+                    tileStamps.add(SystemClock.elapsedRealtime())
                     var text = upscalingText
                     if (fraction >= 0.05f) {
                         val elapsed = (SystemClock.elapsedRealtime() - upscaleStart) / 1000f
@@ -574,7 +610,8 @@ class MainActivity : ComponentActivity() {
                 lastRunInfo = "${input.width}x${input.height} -> ${bitmap.width}x${bitmap.height}, " +
                     "%.1f s, ".format(upscaleSeconds) +
                     (if (engine.lastDevice == VVAEngine.DEVICE_GPU) "GPU" else "CPU") +
-                    (if (engine === photoEngine) ", photo" else ", anime")
+                    (if (engine === photoEngine) ", photo" else ", anime") +
+                    tileSummary(upscaleStart, tileStamps)
             }
             if (bitmap == null) {
                 if (cancelRequested) return@withContext PipelineResult.Cancelled
