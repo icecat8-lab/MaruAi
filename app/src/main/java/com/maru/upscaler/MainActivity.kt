@@ -21,6 +21,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExperimentalAnimationApi
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
@@ -98,6 +99,7 @@ import com.maru.upscaler.ui.IosButton
 import com.maru.upscaler.ui.IosEasing
 import com.maru.upscaler.ui.IosIconButton
 import com.maru.upscaler.ui.MaruSettingsScreen
+import com.maru.upscaler.ui.iosClickable
 import com.maru.upscaler.ui.iosSpring
 import com.vva.engine.VVAEngine
 import androidx.lifecycle.lifecycleScope
@@ -166,16 +168,15 @@ class MainActivity : ComponentActivity() {
         private const val MIN_INPUT_PIXELS = 512 * 512
         private const val MAX_INPUT_PIXELS = 1024 * 1024
 
-        private const val CLASSIFIER_FILE = "maru-classifier.vva"
         private const val ANIME_FILE = "maru-anime-x4.vva"
         private const val PHOTO_FILE = "maru-x4.vva"
 
-        // ลำดับคลาส "อนิเมะ" ในผลลัพธ์ของ classifier (ตรวจด้วย: vva-cli classify maru-classifier.vva ภาพ.ppm)
-        private const val CLASS_ANIME = 1
+        // โมเดลที่ผู้ใช้เลือก (เก็บใน prefs "model_mode")
+        const val MODEL_PHOTO = 0
+        const val MODEL_ANIME = 1
     }
 
     private val engineLock = Any()
-    private var classifierEngine: VVAEngine? = null
     private var animeEngine: VVAEngine? = null
     private var photoEngine: VVAEngine? = null
 
@@ -233,9 +234,6 @@ class MainActivity : ComponentActivity() {
         // โหลดทีละตัวและปล่อยล็อกคั่นระหว่างตัว: ถ้าผู้ใช้กดอัปสเกลระหว่างนี้ จะรอแค่การโหลดตัวเดียว
         // (เดิมล็อกค้างจนโหลดครบทั้งสามโมเดล ทำให้การอัปสเกลครั้งแรกช้า)
         synchronized(engineLock) {
-            if (!isDestroyed && classifierEngine == null) classifierEngine = loadEngine(CLASSIFIER_FILE, gpu = false)
-        }
-        synchronized(engineLock) {
             if (!isDestroyed && animeEngine == null) animeEngine = loadEngine(ANIME_FILE)
         }
         synchronized(engineLock) {
@@ -249,11 +247,9 @@ class MainActivity : ComponentActivity() {
         activeEngine?.cancel()
         Thread {
             synchronized(engineLock) {
-                classifierEngine?.close()
-                animeEngine?.close()
+                    animeEngine?.close()
                 photoEngine?.close()
-                classifierEngine = null
-                animeEngine = null
+                    animeEngine = null
                 photoEngine = null
             }
         }.start()
@@ -268,6 +264,8 @@ class MainActivity : ComponentActivity() {
         val savedTheme = prefs.getInt("theme_mode", 2)
         val savedLang = prefs.getString("app_lang", "th") ?: "th"
         val alreadyCalibrated = prefs.getBoolean("calibrated", false)
+        val savedModel = prefs.getInt("model_mode", MODEL_PHOTO)
+        selectedModel = savedModel
         inputPixelBudget = prefs.getInt("max_pixels", MAX_INPUT_PIXELS)
         tunedTile = prefs.getInt("tile", 0)
 
@@ -278,6 +276,7 @@ class MainActivity : ComponentActivity() {
             var themeMode by remember { mutableStateOf(savedTheme) }
             var currentLang by remember { mutableStateOf(savedLang) }
             var calibrated by remember { mutableStateOf(alreadyCalibrated) }
+            var modelMode by remember { mutableStateOf(savedModel) }
 
             val darkTheme = when (themeMode) {
                 1 -> false
@@ -312,6 +311,12 @@ class MainActivity : ComponentActivity() {
                         onLangChange = { newLang ->
                             currentLang = newLang
                             prefs.edit().putString("app_lang", newLang).apply()
+                        },
+                        modelMode = modelMode,
+                        onModelModeChange = { newModel ->
+                            modelMode = newModel
+                            selectedModel = newModel
+                            prefs.edit().putInt("model_mode", newModel).apply()
                         },
                         diagnostics = { diagnosticsText(currentLang) },
                         onRecalibrate = {
@@ -371,6 +376,9 @@ class MainActivity : ComponentActivity() {
 
     @Volatile private var lastRunInfo: String = ""
 
+    /** โมเดลอัปสเกลที่ผู้ใช้เลือก: MODEL_PHOTO (ภาพปกติ) หรือ MODEL_ANIME */
+    @Volatile private var selectedModel: Int = MODEL_PHOTO
+
     /** จำนวนพิกเซลสูงสุดของภาพเข้า (ปรับอัตโนมัติตอนปรับแต่งเครื่อง) */
     @Volatile private var inputPixelBudget: Int = MAX_INPUT_PIXELS
 
@@ -385,6 +393,8 @@ class MainActivity : ComponentActivity() {
             .append(animeEngine?.gpuStatus ?: tr("ยังไม่ได้โหลด", "not loaded")).append('\n')
         sb.append(tr("โมเดลภาพถ่าย: ", "Photo model: "))
             .append(photoEngine?.gpuStatus ?: tr("ยังไม่ได้โหลด", "not loaded")).append('\n')
+        sb.append(tr("โมเดลที่เลือก: ", "Selected model: "))
+            .append(if (selectedModel == MODEL_ANIME) tr("อนิเมะ", "Anime") else tr("ภาพปกติ", "Photo")).append('\n')
         sb.append("tile: ").append(if (tunedTile > 0) tunedTile.toString() else "auto").append('\n')
         if (benchInfo.isNotEmpty()) sb.append("bench: ").append(benchInfo).append('\n')
         sb.append(tr("ภาพเข้าสูงสุด: ", "Max input: "))
@@ -405,11 +415,6 @@ class MainActivity : ComponentActivity() {
             fun tr(th: String, en: String) = if (lang == "th") th else en
             synchronized(engineLock) {
                 onProgress(5, tr("กำลังเตรียมระบบ...", "Preparing..."))
-                if (classifierEngine == null) classifierEngine = loadEngine(CLASSIFIER_FILE, gpu = false)
-                if (classifierEngine == null) {
-                    return@withContext tr("โหลดโมเดลวิเคราะห์ภาพไม่สำเร็จ", "Failed to load the image classifier")
-                }
-
                 onProgress(30, tr("กำลังทดสอบ GPU (โมเดลอนิเมะ)...", "Testing the GPU (anime model)..."))
                 if (animeEngine == null) animeEngine = loadEngine(ANIME_FILE)
                 val anime = animeEngine
@@ -510,10 +515,8 @@ class MainActivity : ComponentActivity() {
     /** ล้างผลปรับแต่งเดิม (ผลทดสอบ GPU ในแคช + เอนจินที่โหลดอยู่) เพื่อปรับแต่งใหม่ตั้งแต่ต้น */
     private suspend fun resetCalibration() = withContext(Dispatchers.Default) {
         synchronized(engineLock) {
-            classifierEngine?.close()
             animeEngine?.close()
             photoEngine?.close()
-            classifierEngine = null
             animeEngine = null
             photoEngine = null
         }
@@ -542,30 +545,16 @@ class MainActivity : ComponentActivity() {
         if (cancelRequested) return@withContext PipelineResult.Cancelled
 
         val out: Bitmap = synchronized(engineLock) {
-            // ---- เลือกโมเดลอัตโนมัติจากผล classifier (ทำงานเงียบๆ ไม่แสดงบนจอ) ----
-            onProgress(
-                8,
-                tr(
-                    "กำลังวิเคราะห์ภาพ... (ครั้งแรกบนเครื่องอาจใช้เวลาสักครู่)",
-                    "Analyzing image... (the first run on a device may take a moment)"
-                )
-            )
-            var useAnime = true
-            if (classifierEngine == null) classifierEngine = loadEngine(CLASSIFIER_FILE, gpu = false)
-            val result = classifierEngine?.classify(input)
-            if (result != null && result.probabilities.size > CLASS_ANIME) {
-                useAnime = result.probabilities[CLASS_ANIME] >= 0.5f
-            }
+            // ---- ใช้โมเดลตามที่ผู้ใช้เลือก (ภาพปกติ / อนิเมะ) ----
+            onProgress(8, tr("กำลังเตรียมโมเดล...", "Preparing the model..."))
             if (cancelRequested) return@withContext PipelineResult.Cancelled
 
-            var engine: VVAEngine? = null
-            if (!useAnime) {
-                if (photoEngine == null) photoEngine = loadEngine(PHOTO_FILE)
-                engine = photoEngine
-            }
-            if (engine == null) {
+            val engine: VVAEngine? = if (selectedModel == MODEL_ANIME) {
                 if (animeEngine == null) animeEngine = loadEngine(ANIME_FILE)
-                engine = animeEngine
+                animeEngine
+            } else {
+                if (photoEngine == null) photoEngine = loadEngine(PHOTO_FILE)
+                photoEngine
             }
             if (engine == null) {
                 return@withContext PipelineResult.Error(
@@ -779,6 +768,8 @@ fun MainScreen(
     onThemeChange: (Int) -> Unit,
     lang: String,
     onLangChange: (String) -> Unit,
+    modelMode: Int,
+    onModelModeChange: (Int) -> Unit,
     onRecalibrate: () -> Unit,
     diagnostics: () -> String,
     onUpscale: suspend (Uri, String, (Int, String) -> Unit) -> PipelineResult,
@@ -1100,6 +1091,14 @@ fun MainScreen(
 
                     Spacer(modifier = Modifier.height(16.dp))
 
+                    // ---- เลือกโมเดล: ภาพปกติ / อนิเมะ (ซ่อนระหว่างประมวลผล) ----
+                    AnimatedVisibility(visible = phase != Phase.Processing) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            ModelPicker(selected = modelMode, lang = lang, onSelect = onModelModeChange)
+                            Spacer(modifier = Modifier.height(12.dp))
+                        }
+                    }
+
                     // ---- ปุ่มด้านล่าง ----
                     val buttonMode = when (phase) {
                         Phase.Result -> 2
@@ -1158,6 +1157,41 @@ fun MainScreen(
 
                     Spacer(modifier = Modifier.height(12.dp))
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ModelPicker(selected: Int, lang: String, onSelect: (Int) -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val labels = listOf(
+        MainActivity.MODEL_PHOTO to (if (lang == "th") "ภาพปกติ" else "Photo"),
+        MainActivity.MODEL_ANIME to (if (lang == "th") "อนิเมะ" else "Anime")
+    )
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(cs.surfaceVariant)
+            .padding(3.dp)
+    ) {
+        labels.forEach { (id, label) ->
+            val on = id == selected
+            Box(
+                modifier = Modifier
+                    .width(110.dp)
+                    .height(36.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (on) cs.onSurface else Color.Transparent)
+                    .iosClickable(pressedScale = 1f) { onSelect(id) },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = label,
+                    fontSize = 14.sp,
+                    fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (on) cs.background else cs.onSurfaceVariant
+                )
             }
         }
     }

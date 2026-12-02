@@ -22,6 +22,7 @@ Image Upscaler Application for Android powered by RRDBNet Architecture.
 ## 🛠️ Technical Stack
 - **AI Architecture:** Utilizes the advanced **RRDBNet (Residual in Residual Dense Block)** architecture, significantly preserving sharp edges, line art, and vibrant colors specifically optimized for illustrations.
 - **Core Engine:** The AI inference runs on **[VVA](https://github.com/icecat8-lab/VVA)** (Vulkan GPU with an automatic CPU fallback). The VVA library (an AAR) is downloaded from the VVA release at build time, so the app contains no native code of its own.
+- **Model choice:** the main screen has a *Photo / Anime* switch that picks which of the two upscale models is used (the choice is remembered).
 - **Image processing in Rust:** `native/maru_image` (no external crates) does the Lanczos resizing of the input photo. If the library cannot load, the app falls back to its Kotlin code.
 
 ---
