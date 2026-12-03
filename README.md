@@ -5,9 +5,6 @@ Image Upscaler Application for Android powered by RRDBNet Architecture.
 <br />
 
 <p align="left">
-  <a href="https://github.com/icecat8-lab/VVA">
-    <img src="https://img.shields.io/badge/VVA-Framework-blue?style=flat-square&logo=github" alt="VVA Framework" />
-  </a>
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/Apache-License 2.0-yellow.svg?style=flat-square" alt="Apache License 2.0" />
   </a>
