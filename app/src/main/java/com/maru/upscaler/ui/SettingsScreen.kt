@@ -85,7 +85,7 @@ fun MaruSettingsScreen(
             Spacer(modifier = Modifier.height(12.dp))
 
             Text(
-                text = tr("ทั่วไป", "PREFERENCES"),
+                text = tr("ทั่วไป", "GENERAL"),
                 fontSize = 12.sp,
                 color = cs.onSurfaceVariant,
                 modifier = Modifier.padding(start = 8.dp, bottom = 6.dp)

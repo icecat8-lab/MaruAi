@@ -1,2 +1,4 @@
 rootProject.name = "MaruUpscaler"
 include ':app'
+include ':vva-android'
+project(':vva-android').projectDir = file('vva/android/vva-android')

@@ -75,8 +75,8 @@ fun CalibrationScreen(
             Spacer(modifier = Modifier.height(12.dp))
             Text(
                 text = tr(
-                    "แอปจะทดสอบ GPU และเลือกการตั้งค่าที่ดีที่สุดให้เองอัตโนมัติ ทำครั้งเดียว ใช้เวลาไม่นาน",
-                    "The app tests your GPU and picks the best settings by itself. It only runs once and takes a moment."
+                    "แอปจะทดสอบ GPU และเลือกการตั้งค่าที่ดีที่สุดให้เองอัตโนมัติ ทำครั้งเดียว ครั้งแรกอาจใช้เวลาหลายนาที โปรดเปิดแอปค้างไว้จนเสร็จ",
+                    "The app tests your GPU and picks the best settings by itself. It only runs once, but the first run can take a few minutes. Keep the app open until it finishes."
                 ),
                 fontSize = 14.sp,
                 color = cs.onSurfaceVariant,

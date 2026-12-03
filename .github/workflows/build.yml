@@ -36,17 +36,27 @@ jobs:
         echo "android.enableJetifier=true" >> gradle.properties
         echo "android.suppressUnsupportedCompileSdk=34" >> gradle.properties
 
-    - name: Download the VVA library (AAR)
+    - name: Install and locate the NDK used by the VVA module
       env:
-        GH_TOKEN: ${{ github.token }}
-        VVA_TAG: v1.5.6
+        NDK_VERSION: 26.3.11579264
+      run: |
+        SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+        NDK="$SDK/ndk/$NDK_VERSION"
+        if [ ! -d "$NDK" ]; then
+          SDKM="$(ls "$SDK"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1)"
+          test -n "$SDKM" || { echo "::error::sdkmanager not found under $SDK"; exit 1; }
+          set +o pipefail
+          yes | "$SDKM" --install "ndk;$NDK_VERSION" > /dev/null
+          set -o pipefail
+        fi
+        test -d "$NDK" || { echo "::error::NDK not found at $NDK"; exit 1; }
+        echo "VVA_NDK=$NDK" >> "$GITHUB_ENV"
+
+    - name: Compile the VVA GPU kernels (SPIR-V)
       run: |
         set -e
-        mkdir -p app/libs
-        gh release download "$VVA_TAG" --repo icecat8-lab/VVA --pattern 'vva-android-*.aar' --dir app/libs
-        mv app/libs/vva-android-*.aar app/libs/vva-android.aar
-        ls -l app/libs
-        unzip -l app/libs/vva-android.aar | grep -q 'jni/arm64-v8a/libvva_engine.so'
+        python3 vva/tools/gen_spirv.py --glslc "$VVA_NDK/shader-tools/linux-x86_64/glslc"
+        test -f vva/core/src/gpu/spirv_data.h
 
     - name: Set up Rust
       uses: dtolnay/rust-toolchain@stable
@@ -76,6 +86,16 @@ jobs:
 
     - name: Build Release APK (signed with the debug key)
       run: ./gradlew assembleRelease --no-daemon
+
+    - name: Check that the APK contains the GPU path
+      run: |
+        set -e
+        APK="$(ls app/build/outputs/apk/release/*.apk | head -n 1)"
+        unzip -p "$APK" lib/arm64-v8a/libvva_engine.so > /tmp/libvva_engine.so
+        if strings /tmp/libvva_engine.so | grep -q "this build has no GPU kernels"; then
+          echo "::error::this build has no GPU kernels; refusing to publish a CPU-only APK"
+          exit 1
+        fi
 
     - name: Upload APK as Artifact
       uses: actions/upload-artifact@v4

@@ -1,0 +1,2 @@
+-keep class com.vva.engine.VVAEngine { *; }
+-keep interface com.vva.engine.VVAEngine$ProgressListener { *; }

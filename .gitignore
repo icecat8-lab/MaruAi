@@ -1,3 +1,7 @@
 native/maru_image/target/
 app/src/main/jniLibs/
 app/libs/*.aar
+
+vva/core/src/gpu/spirv_data.h
+vva/build-native/
+*.cxx

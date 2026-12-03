@@ -266,7 +266,7 @@ class MainActivity : ComponentActivity() {
 
         val prefs = getSharedPreferences("maru_prefs", MODE_PRIVATE)
         val savedTheme = prefs.getInt("theme_mode", 2)
-        val savedLang = prefs.getString("app_lang", "th") ?: "th"
+        val savedLang = prefs.getString("app_lang", null) ?: if (Locale.getDefault().language == "th") "th" else "en"
         val alreadyCalibrated = prefs.getBoolean("calibrated", false)
         val savedModel = prefs.getInt("model_mode", MODEL_PHOTO)
         selectedModel = savedModel
@@ -1061,8 +1061,8 @@ fun MainScreen(
                                         beforeLabel = tr("ก่อน", "Before"),
                                         afterLabel = tr("หลัง", "After"),
                                         timeText = tr(
-                                            "เสร็จใน ${String.format(Locale.US, "%.1f", data.seconds)} วินาที",
-                                            "Done in ${String.format(Locale.US, "%.1f", data.seconds)} s"
+                                            "เสร็จใน ${formatDuration(data.seconds, true)}",
+                                            "Done in ${formatDuration(data.seconds, false)}"
                                         )
                                     )
                                 }
@@ -1188,6 +1188,14 @@ private fun CardBox(content: @Composable BoxScope.() -> Unit) {
         contentAlignment = Alignment.Center,
         content = content
     )
+}
+
+private fun formatDuration(seconds: Double, thai: Boolean): String {
+    if (seconds < 60.0) {
+        val value = String.format(Locale.US, "%.1f", seconds)
+        return if (thai) "$value วินาที" else "$value s"
+    }
+    return formatEta(seconds.roundToInt(), thai)
 }
 
 private fun formatEta(seconds: Int, thai: Boolean): String {
