@@ -12,6 +12,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
+import android.view.WindowManager
 import android.provider.MediaStore
 import android.util.Log
 import android.widget.Toast
@@ -260,6 +261,9 @@ class MainActivity : ComponentActivity() {
 
         requestMaxRefreshRate()
 
+        // ไม่ให้หน้าจอดับขณะอยู่ในแอป (การอัปสเกลภาพใหญ่ใช้เวลานาน)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+
         val prefs = getSharedPreferences("maru_prefs", MODE_PRIVATE)
         val savedTheme = prefs.getInt("theme_mode", 2)
         val savedLang = prefs.getString("app_lang", "th") ?: "th"
@@ -319,13 +323,6 @@ class MainActivity : ComponentActivity() {
                             prefs.edit().putInt("model_mode", newModel).apply()
                         },
                         diagnostics = { diagnosticsText(currentLang) },
-                        onRecalibrate = {
-                            lifecycleScope.launch {
-                                resetCalibration()
-                                prefs.edit().putBoolean("calibrated", false).apply()
-                                calibrated = false
-                            }
-                        },
                         onUpscale = { uri, lang, onProgress -> runPipeline(uri, lang, onProgress) },
                         onCancel = {
                             cancelRequested = true
@@ -510,20 +507,6 @@ class MainActivity : ComponentActivity() {
             }
         }
         return px
-    }
-
-    /** ล้างผลปรับแต่งเดิม (ผลทดสอบ GPU ในแคช + เอนจินที่โหลดอยู่) เพื่อปรับแต่งใหม่ตั้งแต่ต้น */
-    private suspend fun resetCalibration() = withContext(Dispatchers.Default) {
-        synchronized(engineLock) {
-            animeEngine?.close()
-            photoEngine?.close()
-            animeEngine = null
-            photoEngine = null
-        }
-        tunedTile = 0
-        cacheDir.listFiles()?.forEach {
-            if (it.name.endsWith(".gpucfg") || it.name.endsWith(".gpuprobe")) it.delete()
-        }
     }
 
     // ---------------------------------------------------------------- pipeline
@@ -770,7 +753,6 @@ fun MainScreen(
     onLangChange: (String) -> Unit,
     modelMode: Int,
     onModelModeChange: (Int) -> Unit,
-    onRecalibrate: () -> Unit,
     diagnostics: () -> String,
     onUpscale: suspend (Uri, String, (Int, String) -> Unit) -> PipelineResult,
     onCancel: () -> Unit,
@@ -959,7 +941,6 @@ fun MainScreen(
                 onThemeChange = onThemeChange,
                 lang = lang,
                 onLangChange = onLangChange,
-                onRecalibrate = onRecalibrate,
                 diagnostics = diagnostics,
                 onBack = { showSettings = false }
             )

@@ -43,7 +43,6 @@ fun MaruSettingsScreen(
     onThemeChange: (Int) -> Unit,
     lang: String,
     onLangChange: (String) -> Unit,
-    onRecalibrate: () -> Unit,
     diagnostics: () -> String,
     onBack: () -> Unit
 ) {
@@ -128,25 +127,6 @@ fun MaruSettingsScreen(
                         onSelect = { onThemeChange(it.toInt()) }
                     )
 
-                }
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            Card(
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = cs.surface),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .iosClickable(pressedScale = 1f) { onRecalibrate() }
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(tr("ปรับแต่งเครื่องใหม่", "Calibrate again"), fontSize = 16.sp, color = cs.onSurface)
                 }
             }
 
