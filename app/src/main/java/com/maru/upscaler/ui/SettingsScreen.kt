@@ -15,12 +15,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Divider
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -72,7 +72,7 @@ fun MaruSettingsScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IosIconButton(onClick = onBack) {
-                    Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = cs.onBackground)
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = cs.onBackground)
                 }
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
@@ -107,7 +107,7 @@ fun MaruSettingsScreen(
                         onSelect = { onLangChange(it) }
                     )
 
-                    Divider(
+                    HorizontalDivider(
                         color = cs.surfaceVariant,
                         thickness = 0.5.dp,
                         modifier = Modifier.padding(start = 16.dp)

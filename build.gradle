@@ -4,8 +4,10 @@ buildscript {
         mavenCentral()
     }
     dependencies {
-        classpath "com.android.tools.build:gradle:8.1.0"
-        classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:1.9.0"
+        classpath "com.android.tools.build:gradle:9.5.3"
+        // AGP 9 has built-in Kotlin; declaring the plugin here pins the Kotlin version we want
+        classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:2.4.21"
+        classpath "org.jetbrains.kotlin:compose-compiler-gradle-plugin:2.4.21"
     }
 }
 allprojects {

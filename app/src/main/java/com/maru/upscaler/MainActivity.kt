@@ -18,12 +18,16 @@ import android.util.Log
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.core.view.WindowCompat
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.runtime.SideEffect
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.ExperimentalAnimationApi
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
@@ -60,7 +64,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material3.Icon
@@ -276,6 +280,7 @@ class MainActivity : ComponentActivity() {
         // ครั้งแรกรอให้ผู้ใช้กดปุ่มปรับแต่งก่อน; ครั้งต่อไปเตรียมเอนจินล่วงหน้าเงียบๆ
         if (alreadyCalibrated) lifecycleScope.launch(Dispatchers.Default) { warmUpEngines() }
 
+        enableEdgeToEdge()
         setContent {
             var themeMode by remember { mutableStateOf(savedTheme) }
             var currentLang by remember { mutableStateOf(savedLang) }
@@ -288,6 +293,14 @@ class MainActivity : ComponentActivity() {
                 else -> isSystemInDarkTheme()
             }
 
+            // ไอคอนแถบสถานะ/แถบนำทางให้ตรงกับธีมที่ผู้ใช้เลือก (ไม่ใช่ธีมของระบบ)
+            val view = LocalView.current
+            SideEffect {
+                val controller = WindowCompat.getInsetsController(window, view)
+                controller.isAppearanceLightStatusBars = !darkTheme
+                controller.isAppearanceLightNavigationBars = !darkTheme
+            }
+
             MaterialTheme(
                 colorScheme = if (darkTheme) MaruDark else MaruLight,
                 shapes = MaruShapes
@@ -296,6 +309,7 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
+                    Box(modifier = Modifier.fillMaxSize().systemBarsPadding()) {
                     if (!calibrated) {
                         CalibrationScreen(
                             lang = currentLang,
@@ -330,6 +344,7 @@ class MainActivity : ComponentActivity() {
                         },
                         onSave = { bitmap -> saveToGallery(bitmap) }
                     )
+                    }
                 }
             }
         }
@@ -744,7 +759,6 @@ class MainActivity : ComponentActivity() {
 
 // ------------------------------------------------------------------------ UI
 
-@OptIn(ExperimentalAnimationApi::class)
 @Composable
 fun MainScreen(
     themeMode: Int,
@@ -979,7 +993,7 @@ fun MainScreen(
                                     Icon(Icons.Default.Close, contentDescription = "Cancel", tint = cs.onBackground)
                                 }
                                 2 -> IosIconButton(onClick = { resetAll() }) {
-                                    Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = cs.onBackground)
+                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = cs.onBackground)
                                 }
                                 else -> Spacer(modifier = Modifier.size(44.dp))
                             }

@@ -28,17 +28,16 @@ jobs:
     - name: Setup Gradle
       uses: gradle/actions/setup-gradle@v3
       with:
-        gradle-version: '8.11.1'
+        gradle-version: '9.9.0'
 
     - name: Configure Gradle Properties
       run: |
         echo "android.useAndroidX=true" >> gradle.properties
-        echo "android.enableJetifier=true" >> gradle.properties
-        echo "android.suppressUnsupportedCompileSdk=34" >> gradle.properties
+        echo "org.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8" >> gradle.properties
 
     - name: Install and locate the NDK used by the VVA module
       env:
-        NDK_VERSION: 26.3.11579264
+        NDK_VERSION: 28.2.13676358
       run: |
         SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
         NDK="$SDK/ndk/$NDK_VERSION"
@@ -81,7 +80,7 @@ jobs:
 
     - name: Generate Gradle Wrapper
       run: |
-        gradle wrapper --gradle-version 8.11.1
+        gradle wrapper --gradle-version 9.9.0
         chmod +x gradlew
 
     - name: Build Release APK (signed with the debug key)
