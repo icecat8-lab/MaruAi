@@ -1,5 +1,5 @@
-//! Image helpers for the Maru app: Lanczos resizing and blending of the AI result
-//! with a Lanczos upscale of the original. Pixels are RGBA, 8 bits per channel.
+//! Image helpers for the Maru app: Lanczos resizing of the input photo.
+//! Pixels are RGBA, 8 bits per channel.
 
 use std::f32::consts::PI;
 
@@ -176,66 +176,9 @@ pub fn resize_rgba(
     Ok(())
 }
 
-/// Replaces `up` with `strength * up + (1 - strength) * lanczos_upscale(original)`.
-pub fn blend_lanczos(
-    original: &[u8],
-    ow: usize,
-    oh: usize,
-    ostride: usize,
-    up: &mut [u8],
-    uw: usize,
-    uh: usize,
-    ustride: usize,
-    strength: f32,
-) -> Result<(), i32> {
-    if ow == 0 || oh == 0 || uw == 0 || uh == 0 {
-        return Err(-3);
-    }
-    if ostride < ow * 4 || ustride < uw * 4 || original.len() < ostride * (oh - 1) + ow * 4 || up.len() < ustride * (uh - 1) + uw * 4 {
-        return Err(-3);
-    }
-    if oh * uw * 3 * 4 > MAX_TEMP_BYTES {
-        return Err(-2);
-    }
-    let s = if strength < 0.0 {
-        0.0
-    } else if strength > 1.0 {
-        1.0
-    } else {
-        strength
-    };
-    if s >= 1.0 {
-        return Ok(());
-    }
-    let taps_h = make_taps(ow, uw);
-    let taps_v = make_taps(oh, uh);
-    let temp = horizontal_pass(original, ostride, oh, &taps_h, uw);
-    let temp_ref = &temp;
-    let taps_v_ref = &taps_v;
-    for_row_chunks(&mut up[..ustride * uh], ustride, |first_row, chunk| {
-        for (r, row) in chunk.chunks_mut(ustride).enumerate() {
-            let t = &taps_v_ref[first_row + r];
-            for x in 0..uw {
-                let mut acc = [0.0f32; 3];
-                for (k, w) in t.w.iter().enumerate() {
-                    let base = ((t.first + k) * uw + x) * 3;
-                    acc[0] += *w * temp_ref[base];
-                    acc[1] += *w * temp_ref[base + 1];
-                    acc[2] += *w * temp_ref[base + 2];
-                }
-                let o = x * 4;
-                row[o] = to_byte(s * row[o] as f32 + (1.0 - s) * acc[0]);
-                row[o + 1] = to_byte(s * row[o + 1] as f32 + (1.0 - s) * acc[1]);
-                row[o + 2] = to_byte(s * row[o + 2] as f32 + (1.0 - s) * acc[2]);
-            }
-        }
-    });
-    Ok(())
-}
-
 #[cfg(target_os = "android")]
 mod android {
-    use super::{blend_lanczos, resize_rgba};
+    use super::resize_rgba;
     use std::ffi::c_void;
     use std::panic::{catch_unwind, AssertUnwindSafe};
 
@@ -333,29 +276,6 @@ mod android {
             )
         })
     }
-
-    #[no_mangle]
-    pub unsafe extern "system" fn Java_com_maru_upscaler_NativeImage_blendNative(
-        env: *mut c_void,
-        _this: *mut c_void,
-        original: *mut c_void,
-        upscaled: *mut c_void,
-        strength: f32,
-    ) -> i32 {
-        run(env, original, upscaled, |o, oi, u, ui| {
-            blend_lanczos(
-                o,
-                oi.width as usize,
-                oi.height as usize,
-                oi.stride as usize,
-                u,
-                ui.width as usize,
-                ui.height as usize,
-                ui.stride as usize,
-                strength,
-            )
-        })
-    }
 }
 
 #[cfg(test)]
@@ -418,39 +338,6 @@ mod tests {
         resize_rgba(&src, 20, 15, 20 * 4, &mut dst, 20, 15, 20 * 4).unwrap();
         for (a, b) in src.iter().zip(dst.iter()) {
             assert!((*a as i32 - *b as i32).abs() <= 1);
-        }
-    }
-
-    #[test]
-    fn strength_one_keeps_the_ai_result() {
-        let orig = gradient(8, 6);
-        let mut up = solid(32, 24, 200);
-        let before = up.clone();
-        blend_lanczos(&orig, 8, 6, 8 * 4, &mut up, 32, 24, 32 * 4, 1.0).unwrap();
-        assert_eq!(up, before);
-    }
-
-    #[test]
-    fn strength_zero_equals_lanczos() {
-        let orig = gradient(8, 6);
-        let mut up = solid(32, 24, 10);
-        blend_lanczos(&orig, 8, 6, 8 * 4, &mut up, 32, 24, 32 * 4, 0.0).unwrap();
-        let mut reference = vec![0u8; 32 * 24 * 4];
-        resize_rgba(&orig, 8, 6, 8 * 4, &mut reference, 32, 24, 32 * 4).unwrap();
-        for (a, b) in up.chunks(4).zip(reference.chunks(4)) {
-            for c in 0..3 {
-                assert!((a[c] as i32 - b[c] as i32).abs() <= 1);
-            }
-        }
-    }
-
-    #[test]
-    fn half_strength_is_between() {
-        let orig = solid(4, 4, 0);
-        let mut up = solid(16, 16, 200);
-        blend_lanczos(&orig, 4, 4, 16, &mut up, 16, 16, 64, 0.5).unwrap();
-        for px in up.chunks(4) {
-            assert!((px[0] as i32 - 100).abs() <= 2);
         }
     }
 

@@ -6,16 +6,19 @@
         android:version="0x400003"
         android:required="true" />
 
-    
     <uses-permission
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="28" />
 
+    <!-- ให้การอัปสเกล/ปรับแต่งเครื่องทำงานต่อได้แม้ผู้ใช้สลับไปแอปอื่น (ดู ProcessingService) -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_PROCESSING" />
+
     <application
         android:allowBackup="false"
         android:largeHeap="true"
-        android:icon="@drawable/ic_launcher"
-        android:roundIcon="@drawable/ic_launcher"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
         android:label="Maru Upscaler"
         android:theme="@android:style/Theme.NoTitleBar">
 
@@ -28,5 +31,10 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <service
+            android:name=".ProcessingService"
+            android:exported="false"
+            android:foregroundServiceType="dataProcessing" />
     </application>
 </manifest>

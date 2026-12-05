@@ -25,6 +25,7 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -40,6 +41,7 @@ fun <T> iosSpring(stiffness: Float = 380f): FiniteAnimationSpec<T> =
 fun Modifier.iosClickable(
     enabled: Boolean = true,
     pressedScale: Float = 0.96f,
+    role: Role = Role.Button,
     onClick: () -> Unit
 ): Modifier = composed {
     val source = remember { MutableInteractionSource() }
@@ -64,6 +66,7 @@ fun Modifier.iosClickable(
             interactionSource = source,
             indication = null,
             enabled = enabled,
+            role = role,
             onClick = onClick
         )
 }

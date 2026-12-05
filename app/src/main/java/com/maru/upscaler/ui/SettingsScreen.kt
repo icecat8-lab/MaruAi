@@ -43,6 +43,8 @@ fun MaruSettingsScreen(
     onThemeChange: (Int) -> Unit,
     lang: String,
     onLangChange: (String) -> Unit,
+    saveFormat: Int,
+    onSaveFormatChange: (Int) -> Unit,
     diagnostics: () -> String,
     onBack: () -> Unit
 ) {
@@ -51,6 +53,7 @@ fun MaruSettingsScreen(
 
     var langMenuOpen by remember { mutableStateOf(false) }
     var themeMenuOpen by remember { mutableStateOf(false) }
+    var formatMenuOpen by remember { mutableStateOf(false) }
 
     val themeLabel = when (themeMode) {
         1 -> tr("สว่าง", "Light")
@@ -72,7 +75,7 @@ fun MaruSettingsScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IosIconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = cs.onBackground)
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = tr("ย้อนกลับ", "Back"), tint = cs.onBackground)
                 }
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
@@ -127,6 +130,24 @@ fun MaruSettingsScreen(
                         onSelect = { onThemeChange(it.toInt()) }
                     )
 
+                    HorizontalDivider(
+                        color = cs.surfaceVariant,
+                        thickness = 0.5.dp,
+                        modifier = Modifier.padding(start = 16.dp)
+                    )
+
+                    SettingRow(
+                        title = tr("รูปแบบไฟล์ที่บันทึก", "Save format"),
+                        value = if (saveFormat == 0) "JPEG" else "PNG",
+                        expanded = formatMenuOpen,
+                        onExpandedChange = { formatMenuOpen = it },
+                        options = listOf(
+                            "1" to tr("PNG (ไม่สูญเสียคุณภาพ)", "PNG (lossless)"),
+                            "0" to tr("JPEG (ไฟล์เล็กกว่า)", "JPEG (smaller file)")
+                        ),
+                        selectedKey = saveFormat.toString(),
+                        onSelect = { onSaveFormatChange(it.toInt()) }
+                    )
                 }
             }
 
