@@ -2,10 +2,6 @@
 
 Android app for **4x image upscaling**, powered by an RRDBNet model that runs fully on-device (Vulkan GPU).
 
-<p align="left">
-  <a href="https://github.com/icecat8-lab/VVA">
-    <img src="https://img.shields.io/badge/VVA-Framework-blue?style=flat-square&logo=github" alt="VVA Framework" />
-  </a>
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/Apache-License 2.0-yellow.svg?style=flat-square" alt="Apache License 2.0" />
   </a>
