@@ -579,10 +579,8 @@ class MainActivity : ComponentActivity() {
 
             activeEngine = engine
             val upscaleStart = SystemClock.elapsedRealtime()
-            val tileStamps = ArrayList<Long>() // เวลาที่แต่ละ tile เสร็จ ใช้ดูว่าช้าสม่ำเสมอหรือช้าลงเรื่อยๆ (เครื่องร้อน)
             val bitmap = try {
                 engine.upscale(input) { fraction ->
-                    tileStamps.add(SystemClock.elapsedRealtime())
                     // เวลาที่เหลือแสดงเป็นบรรทัดแยกในหน้าประมวลผล (คำนวณที่ MainScreen) จึงไม่ใส่ซ้ำในข้อความสถานะ
                     onProgress(10 + (fraction * 85f).toInt().coerceIn(0, 85), upscalingText)
                     !cancelled()
@@ -595,8 +593,7 @@ class MainActivity : ComponentActivity() {
                 Log.i(TAG, "${input.width}x${input.height} -> ${bitmap.width}x${bitmap.height}, " +
                     "%.1f s, ".format(upscaleSeconds) +
                     (if (engine.lastDevice == VVAEngine.DEVICE_GPU) "GPU" else "CPU") +
-                    (if (engine === photoEngine) ", photo" else ", anime") +
-                    tileSummary(upscaleStart, tileStamps))
+                    (if (engine === photoEngine) ", photo" else ", anime"))
             }
             if (bitmap == null) {
                 if (cancelled()) return@withContext PipelineResult.Cancelled
