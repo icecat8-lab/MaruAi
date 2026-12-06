@@ -43,9 +43,6 @@ fun MaruSettingsScreen(
     onThemeChange: (Int) -> Unit,
     lang: String,
     onLangChange: (String) -> Unit,
-    saveFormat: Int,
-    onSaveFormatChange: (Int) -> Unit,
-    diagnostics: () -> String,
     onBack: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
@@ -53,7 +50,6 @@ fun MaruSettingsScreen(
 
     var langMenuOpen by remember { mutableStateOf(false) }
     var themeMenuOpen by remember { mutableStateOf(false) }
-    var formatMenuOpen by remember { mutableStateOf(false) }
 
     val themeLabel = when (themeMode) {
         1 -> tr("สว่าง", "Light")
@@ -129,49 +125,9 @@ fun MaruSettingsScreen(
                         selectedKey = themeMode.toString(),
                         onSelect = { onThemeChange(it.toInt()) }
                     )
-
-                    HorizontalDivider(
-                        color = cs.surfaceVariant,
-                        thickness = 0.5.dp,
-                        modifier = Modifier.padding(start = 16.dp)
-                    )
-
-                    SettingRow(
-                        title = tr("รูปแบบไฟล์ที่บันทึก", "Save format"),
-                        value = if (saveFormat == 0) "JPEG" else "PNG",
-                        expanded = formatMenuOpen,
-                        onExpandedChange = { formatMenuOpen = it },
-                        options = listOf(
-                            "1" to tr("PNG (ไม่สูญเสียคุณภาพ)", "PNG (lossless)"),
-                            "0" to tr("JPEG (ไฟล์เล็กกว่า)", "JPEG (smaller file)")
-                        ),
-                        selectedKey = saveFormat.toString(),
-                        onSelect = { onSaveFormatChange(it.toInt()) }
-                    )
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
-
-            Text(
-                text = tr("ข้อมูลระบบ", "SYSTEM INFO"),
-                fontSize = 12.sp,
-                color = cs.onSurfaceVariant,
-                modifier = Modifier.padding(start = 8.dp, bottom = 6.dp)
-            )
-            Card(
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = cs.surface),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                val info = remember { diagnostics() }
-                Text(
-                    text = info,
-                    fontSize = 12.sp,
-                    color = cs.onSurfaceVariant,
-                    modifier = Modifier.padding(16.dp)
-                )
-            }
             Spacer(modifier = Modifier.height(24.dp))
         }
     }

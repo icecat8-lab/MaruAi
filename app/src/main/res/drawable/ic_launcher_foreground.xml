@@ -8,10 +8,10 @@
 
     <!-- โลโก้ขนาด 512x512 เดิม ย่อให้อยู่ในโซนปลอดภัยตรงกลางของไอคอน adaptive -->
     <group
-        android:scaleX="0.22"
-        android:scaleY="0.22"
-        android:translateX="-2.3"
-        android:translateY="-2.1">
+        android:scaleX="0.19"
+        android:scaleY="0.19"
+        android:translateX="5.36"
+        android:translateY="5.55">
 
         <path android:pathData="M120,380 L120,160 C120,140 135,130 150,140 L256,230 L256,290 L160,210 L160,380 C160,380 120,380 120,380 Z">
             <aapt:attr name="android:fillColor">

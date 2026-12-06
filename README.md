@@ -12,15 +12,14 @@ Android app for **4x image upscaling**, powered by an RRDBNet model that runs fu
 
 ## Overview
 
-MaruAi enlarges images 4x without any cloud service: your pictures never leave the phone. Everything is automatic — pick an image, choose *Photo* or *Anime*, and the app picks the best tile size and input size for your device on first launch.
+MaruAi enlarges images 4x without any cloud service: your pictures never leave the phone. Everything is automatic — pick an image, choose *Photo* or *Anime*, and the app upscales it 4x at full resolution (the best tile size for your device is measured on first launch).
 
 ## Technical stack
 
 - **AI architecture:** RRDBNet (Residual in Residual Dense Block), trained from scratch. It keeps sharp edges, line art and colours. Two models: *Photo* and *Anime*.
 - **Inference engine:** runs on the **Vulkan GPU** and is built together with the app in CI (the GPU kernels are compiled to SPIR-V). The app requires Vulkan; devices without it are not supported.
-- **First launch:** a one-time *Calibrate* step tests the GPU and measures each model to pick its tile size and maximum input size. It runs again once after an update that changes the calibration method.
-- **Image processing in Rust:** `native/maru_image` (no external crates) does the Lanczos resizing of the input photo. If the library cannot load, the app falls back to its Kotlin code.
-- **Saving:** PNG (lossless, default) or JPEG, chosen in Settings.
+- **First launch:** a one-time *Calibrate* step tests the GPU and measures each model to pick its tile size. It runs again once after an update that changes the calibration method.
+- **Saving:** always PNG (lossless).
 
 ## Building
 
@@ -28,7 +27,7 @@ GitHub Actions workflow **Maru_Ai** (run it manually and give a version name) bu
 
 ## Notes
 
-- The input photo is reduced to at most 1024 px on the long edge and about 1 MP (less on slower GPUs, measured per model at calibration) before the x4 upscale, to keep one image to roughly under a minute. Change `MAX_INPUT_EDGE`, `MAX_INPUT_PIXELS` and `TARGET_SECONDS` in `MainActivity.kt` to trade time for size.
+- There is no input size limit: images are upscaled at full resolution, always 4x. Very large images need a lot of memory and time, and if the result cannot fit in the phone's memory the app shows an error instead.
 - The app is Android-only (Kotlin + Vulkan). An iOS version would need a new GPU backend.
 
 ---
