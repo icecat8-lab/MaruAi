@@ -115,6 +115,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.BufferedOutputStream
 import java.util.Locale
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -726,8 +727,12 @@ class MainActivity : ComponentActivity() {
                 ?: return@withContext false
             created = target
 
-            val ok = contentResolver.openOutputStream(target)?.use {
-                bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+            // เขียน PNG ทีละแถว (PngWriter) แทน Bitmap.compress เพื่อไม่ให้หน่วยความจำพุ่งกับภาพ x4 ขนาดใหญ่
+            val ok = contentResolver.openOutputStream(target)?.use { stream ->
+                val buffered = BufferedOutputStream(stream, 1 shl 16)
+                PngWriter.write(bitmap, buffered)
+                buffered.flush()
+                true
             } ?: false
             if (!ok) {
                 contentResolver.delete(target, null, null)
@@ -738,7 +743,8 @@ class MainActivity : ComponentActivity() {
                 contentResolver.update(target, done, null, null)
             }
             true
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            // รวม OutOfMemoryError ด้วย: ถ้าปล่อยให้หลุดออกไป แอปจะปิดตัวแล้วเปิดใหม่ที่หน้าแรก
             Log.e(TAG, "บันทึกภาพล้มเหลว", e)
             created?.let {
                 try {
@@ -893,6 +899,8 @@ fun MainScreen(
                 else tr("บันทึกไม่สำเร็จ", "Failed to save"),
                 Toast.LENGTH_SHORT
             ).show()
+            // บันทึกสำเร็จแล้วกลับไปหน้าหลักที่ยังไม่ได้เลือกรูป (ถ้าบันทึกไม่สำเร็จจะอยู่หน้าเดิมให้กดซ้ำได้)
+            if (ok) resetAll()
         }
     }
 
@@ -1078,8 +1086,8 @@ fun MainScreen(
 
                     Spacer(modifier = Modifier.height(16.dp))
 
-                    // ---- เลือกโมเดล: ภาพปกติ / อนิเมะ (ซ่อนระหว่างประมวลผล) ----
-                    AnimatedVisibility(visible = phase != Phase.Processing) {
+                    // ---- เลือกโมเดล: ภาพปกติ / อนิเมะ (แสดงเฉพาะก่อนเลือกรูป หรือหลังเกิดข้อผิดพลาด) ----
+                    AnimatedVisibility(visible = phase == Phase.Idle || phase == Phase.Error) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             ModelPicker(selected = modelMode, lang = lang, onSelect = onModelModeChange)
                             Spacer(modifier = Modifier.height(12.dp))
@@ -1110,7 +1118,7 @@ fun MainScreen(
                             when (mode) {
                                 2 -> Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                     IosButton(
-                                        text = tr("บันทึกภาพ", "Save Image"),
+                                        text = if (isSaving) tr("กำลังบันทึก...", "Saving...") else tr("บันทึกภาพ", "Save Image"),
                                         onClick = { requestSave() },
                                         enabled = !isSaving,
                                         modifier = Modifier.width(150.dp)
