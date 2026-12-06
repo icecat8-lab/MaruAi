@@ -3,9 +3,6 @@
 Android app for **4x image upscaling**, powered by an RRDBNet model that runs fully on-device (Vulkan GPU).
 
 <p align="left">
-  <a href="https://github.com/icecat8-lab/VVA">
-    <img src="https://img.shields.io/badge/VVA-Framework-blue?style=flat-square&logo=github" alt="VVA Framework" />
-  </a>
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/Apache-License 2.0-yellow.svg?style=flat-square" alt="Apache License 2.0" />
   </a>
@@ -15,12 +12,12 @@ Android app for **4x image upscaling**, powered by an RRDBNet model that runs fu
 
 ## Overview
 
-MaruAi enlarges images 4x without any cloud service: your pictures never leave the phone . Everything is automatic — pick an image, choose *Photo* or *Anime*, and the app picks the best tile size and input size for your device on first launch.
+MaruAi enlarges images 4x without any cloud service: your pictures never leave the phone. Everything is automatic — pick an image, choose *Photo* or *Anime*, and the app picks the best tile size and input size for your device on first launch.
 
 ## Technical stack
 
 - **AI architecture:** RRDBNet (Residual in Residual Dense Block), trained from scratch. It keeps sharp edges, line art and colours. Two models: *Photo* and *Anime*.
-- **Inference engine:** **[VVA](https://github.com/icecat8-lab/VVA)**, running on the **Vulkan GPU**. The app requires Vulkan (devices without it are not supported). VVA is built together with the app from the embedded copy in `vva/` (Gradle module `:vva-android`; the GPU kernels are compiled to SPIR-V in CI), so no separate library release is needed.
+- **Inference engine:** runs on the **Vulkan GPU** and is built together with the app in CI (the GPU kernels are compiled to SPIR-V). The app requires Vulkan; devices without it are not supported.
 - **First launch:** a one-time *Calibrate* step tests the GPU and measures each model to pick its tile size and maximum input size. It runs again once after an update that changes the calibration method.
 - **Image processing in Rust:** `native/maru_image` (no external crates) does the Lanczos resizing of the input photo. If the library cannot load, the app falls back to its Kotlin code.
 - **Saving:** PNG (lossless, default) or JPEG, chosen in Settings.
