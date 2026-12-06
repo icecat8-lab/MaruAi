@@ -4,12 +4,6 @@ plugins {
     id 'org.jetbrains.kotlin.plugin.compose'
 }
 
-// ลายเซ็นรุ่น release: CI ส่งคีย์ของคุณเองมาทาง environment (ดู README หัวข้อ "ปล่อยขึ้น Google Play")
-// ถ้าไม่มีคีย์ (เช่น build บนเครื่อง) จะใช้คีย์ debug เพื่อให้ยัง build ได้
-def releaseKeystore = System.getenv("MARU_KEYSTORE_FILE")
-def hasReleaseKey = releaseKeystore && file(releaseKeystore).exists() &&
-        System.getenv("MARU_KEYSTORE_PASSWORD") && System.getenv("MARU_KEY_ALIAS") && System.getenv("MARU_KEY_PASSWORD")
-
 android {
     namespace 'com.maru.upscaler'
     compileSdk 37
@@ -18,9 +12,8 @@ android {
         applicationId "com.maru.upscaler"
         minSdk 26
         targetSdk 36   // Google Play requires targeting Android 16 (API 36) or higher
-        // CI ส่งเลขรอบ build มาเป็น versionCode (Google Play ต้องการเลขที่เพิ่มขึ้นทุกครั้งที่อัปโหลด)
-        versionCode Integer.parseInt(System.getenv("VERSION_CODE") ?: "1")
-        versionName (System.getenv("VERSION_NAME") ?: "1.0")
+        versionCode 1
+        versionName "1.0"
 
         ndk {
             abiFilters 'arm64-v8a'
@@ -32,21 +25,11 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 
-    signingConfigs {
-        if (hasReleaseKey) {
-            release {
-                storeFile file(releaseKeystore)
-                storePassword System.getenv("MARU_KEYSTORE_PASSWORD")
-                keyAlias System.getenv("MARU_KEY_ALIAS")
-                keyPassword System.getenv("MARU_KEY_PASSWORD")
-            }
-        }
-    }
-
     buildTypes {
         release {
             // รุ่น release ไม่ใช่ debuggable: Compose/ART เร็วกว่ารุ่น debug มาก (แอนิเมชัน, สไลเดอร์, หน้าจอ)
-            signingConfig (hasReleaseKey ? signingConfigs.release : signingConfigs.debug)
+            // เซ็นด้วยคีย์ debug เพื่อให้ติดตั้งจาก CI ได้เลย ไม่ต้องมี keystore
+            signingConfig signingConfigs.debug
         }
     }
 

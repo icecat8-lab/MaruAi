@@ -2,7 +2,6 @@ package com.maru.upscaler
 
 import android.Manifest
 import android.content.ContentValues
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -117,7 +116,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
-import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
@@ -209,29 +207,6 @@ class MainActivity : ComponentActivity() {
     private fun cancelAllRuns() {
         cancelledUpTo = synchronized(runSeqLock) { runSeq }
         activeEngine?.cancel()
-    }
-
-    // นับงานที่กำลังทำอยู่ ใช้เปิด/ปิด ProcessingService (foreground service) ให้ระบบไม่ฆ่าแอปตอนสลับแอป
-    private val busyCount = AtomicInteger(0)
-
-    private fun beginBusy() {
-        if (busyCount.getAndIncrement() == 0) {
-            try {
-                ContextCompat.startForegroundService(this, Intent(this, ProcessingService::class.java))
-            } catch (e: Exception) {
-                Log.w(TAG, "เริ่ม ProcessingService ไม่ได้", e)
-            }
-        }
-    }
-
-    private fun endBusy() {
-        if (busyCount.decrementAndGet() == 0) {
-            try {
-                stopService(Intent(this, ProcessingService::class.java))
-            } catch (e: Exception) {
-                Log.w(TAG, "หยุด ProcessingService ไม่ได้", e)
-            }
-        }
     }
 
     /** คัดลอกโมเดลจาก assets ไปไว้ในที่เก็บของแอป (เอนจินอ่านจากไฟล์จริง) */
@@ -565,16 +540,7 @@ class MainActivity : ComponentActivity() {
      * (ผลถูกจำไว้ในแคช) แล้ววัดความเร็วแยกทีละโมเดลเพื่อเลือก tile และขนาดภาพเข้าสูงสุด
      * คืนค่า null เมื่อสำเร็จ หรือข้อความ error
      */
-    private suspend fun calibrate(lang: String, onProgress: (Int, String) -> Unit): String? {
-        beginBusy()
-        try {
-            return calibrateInner(lang, onProgress)
-        } finally {
-            endBusy()
-        }
-    }
-
-    private suspend fun calibrateInner(lang: String, onProgress: (Int, String) -> Unit): String? =
+    private suspend fun calibrate(lang: String, onProgress: (Int, String) -> Unit): String? =
         withContext(Dispatchers.Default) {
             fun tr(th: String, en: String) = if (lang == "th") th else en
             synchronized(engineLock) {
@@ -631,19 +597,6 @@ class MainActivity : ComponentActivity() {
     // ---------------------------------------------------------------- pipeline
 
     private suspend fun runPipeline(
-        uri: Uri,
-        lang: String,
-        onProgress: (Int, String) -> Unit
-    ): PipelineResult {
-        beginBusy()
-        try {
-            return runPipelineInner(uri, lang, onProgress)
-        } finally {
-            endBusy()
-        }
-    }
-
-    private suspend fun runPipelineInner(
         uri: Uri,
         lang: String,
         onProgress: (Int, String) -> Unit
