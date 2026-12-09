@@ -53,4 +53,6 @@ dependencies {
     implementation 'androidx.compose.material3:material3'
     implementation 'androidx.compose.material:material-icons-core'
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2'
+    // ตรวจจับใบหน้าในเครื่อง (ฝังโมเดลมากับแอป ไม่ใช้อินเทอร์เน็ต) สำหรับหน้าแต่งรูป
+    implementation 'com.google.mlkit:face-detection:16.1.7'
 }

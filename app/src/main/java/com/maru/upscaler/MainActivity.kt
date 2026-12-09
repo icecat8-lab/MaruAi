@@ -101,6 +101,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.exifinterface.media.ExifInterface
 import com.maru.upscaler.ui.CalibrationScreen
+import com.maru.upscaler.ui.EditorScreen
 import com.maru.upscaler.ui.IosButton
 import com.maru.upscaler.ui.IosEasing
 import com.maru.upscaler.ui.IosIconButton
@@ -297,6 +298,7 @@ class MainActivity : ComponentActivity() {
             var currentLang by remember { mutableStateOf(savedLang) }
             var calibrated by remember { mutableStateOf(alreadyCalibrated) }
             var modelMode by remember { mutableStateOf(savedModel) }
+            var editUri by remember { mutableStateOf<Uri?>(null) }
 
             val darkTheme = when (themeMode) {
                 1 -> false
@@ -330,6 +332,14 @@ class MainActivity : ComponentActivity() {
                                 prefs.edit().putInt("calib_version", CALIB_VERSION).apply()
                             }
                         )
+                    } else if (editUri != null) {
+                        EditorScreen(
+                            uri = editUri!!,
+                            lang = currentLang,
+                            onBack = { editUri = null },
+                            onSave = { bitmap -> saveToGallery(bitmap, "MaruEdit") },
+                            onSaved = { editUri = null }
+                        )
                     } else MainScreen(
                         themeMode = themeMode,
                         onThemeChange = { newTheme ->
@@ -349,7 +359,8 @@ class MainActivity : ComponentActivity() {
                         },
                         onUpscale = { uri, lang, onProgress -> runPipeline(uri, lang, onProgress) },
                         onCancel = { cancelAllRuns() },
-                        onSave = { bitmap -> saveToGallery(bitmap) }
+                        onSave = { bitmap -> saveToGallery(bitmap) },
+                        onOpenEditor = { uri -> editUri = uri }
                     )
                     }
                 }
@@ -712,11 +723,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private suspend fun saveToGallery(bitmap: Bitmap): Boolean = withContext(Dispatchers.IO) {
+    private suspend fun saveToGallery(bitmap: Bitmap, prefix: String = "MaruUpscale"): Boolean = withContext(Dispatchers.IO) {
         var created: Uri? = null
         try {
             val values = ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, "MaruUpscale_${System.currentTimeMillis()}.png")
+                put(MediaStore.MediaColumns.DISPLAY_NAME, "${prefix}_${System.currentTimeMillis()}.png")
                 put(MediaStore.MediaColumns.MIME_TYPE, "image/png")
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     put(MediaStore.MediaColumns.RELATIVE_PATH, "Pictures/MaruUpscaler")
@@ -769,7 +780,8 @@ fun MainScreen(
     onModelModeChange: (Int) -> Unit,
     onUpscale: suspend (Uri, String, (Int, String) -> Unit) -> PipelineResult,
     onCancel: () -> Unit,
-    onSave: suspend (Bitmap) -> Boolean
+    onSave: suspend (Bitmap) -> Boolean,
+    onOpenEditor: (Uri) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -925,6 +937,9 @@ fun MainScreen(
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) startUpscale(uri)
+    }
+    val editPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+        if (uri != null) onOpenEditor(uri)
     }
 
     BackHandler(enabled = showSettings || hasContent) {
@@ -1131,11 +1146,19 @@ fun MainScreen(
                                     )
                                 }
 
-                                1 -> IosButton(
-                                    text = tr("เลือกรูปภาพ", "Select Image"),
-                                    onClick = { picker.launch("image/*") },
-                                    modifier = Modifier.width(200.dp)
-                                )
+                                1 -> Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    IosButton(
+                                        text = tr("อัปสเกลรูป", "Upscale"),
+                                        onClick = { picker.launch("image/*") },
+                                        modifier = Modifier.width(150.dp)
+                                    )
+                                    IosButton(
+                                        text = tr("แต่งรูป", "Edit photo"),
+                                        onClick = { editPicker.launch("image/*") },
+                                        filled = false,
+                                        modifier = Modifier.width(150.dp)
+                                    )
+                                }
 
                                 else -> Spacer(modifier = Modifier.height(50.dp))
                             }

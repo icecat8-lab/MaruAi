@@ -19,6 +19,7 @@ MaruAi enlarges images 4x without any cloud service: your pictures never leave t
 - **AI architecture:** RRDBNet (Residual in Residual Dense Block), trained from scratch. It keeps sharp edges, line art and colours. Two models: *Photo* and *Anime*.
 - **Inference engine:** runs on the **Vulkan GPU** and is built together with the app in CI (the GPU kernels are compiled to SPIR-V). The app requires Vulkan; devices without it are not supported.
 - **First launch:** a one-time *Calibrate* step tests the GPU and measures each model to pick its tile size. It runs again once after an update that changes the calibration method.
+- **Photo editor:** filters, colour adjustments, skin smoothing/brightening, slimmer face and bigger eyes, all on-device. Faces are found with ML Kit (the model is bundled in the app, no Internet needed). Press and hold the preview to compare with the original.
 - **Saving:** always PNG (lossless).
 
 ## Building
