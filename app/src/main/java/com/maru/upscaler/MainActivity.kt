@@ -100,7 +100,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.exifinterface.media.ExifInterface
-import com.maru.upscaler.ui.CalibrationScreen
 import com.maru.upscaler.ui.EditorScreen
 import com.maru.upscaler.ui.IosButton
 import com.maru.upscaler.ui.IosEasing
@@ -181,6 +180,9 @@ class MainActivity : ComponentActivity() {
         // เพิ่มเลขนี้เมื่อวิธีปรับแต่งเปลี่ยน เพื่อให้เครื่องที่เคยปรับแต่งแล้วทำใหม่ครั้งเดียวตอนอัปเดต
         // (2 = วัดแยกทั้งโมเดลภาพถ่ายและอนิเมะ)
         private const val CALIB_VERSION = 2
+
+        // ค่าที่ calibrate() คืนมาเมื่อผู้ใช้กดยกเลิกระหว่างปรับแต่งเครื่อง
+        private const val CALIB_CANCELLED = "__calibration_cancelled__"
     }
 
     private val engineLock = Any()
@@ -296,7 +298,6 @@ class MainActivity : ComponentActivity() {
         setContent {
             var themeMode by remember { mutableStateOf(savedTheme) }
             var currentLang by remember { mutableStateOf(savedLang) }
-            var calibrated by remember { mutableStateOf(alreadyCalibrated) }
             var modelMode by remember { mutableStateOf(savedModel) }
             var editUri by remember { mutableStateOf<Uri?>(null) }
 
@@ -323,16 +324,7 @@ class MainActivity : ComponentActivity() {
                     color = MaterialTheme.colorScheme.background
                 ) {
                     Box(modifier = Modifier.fillMaxSize().systemBarsPadding()) {
-                    if (!calibrated) {
-                        CalibrationScreen(
-                            lang = currentLang,
-                            onCalibrate = { onProgress -> calibrate(currentLang, onProgress) },
-                            onDone = {
-                                calibrated = true
-                                prefs.edit().putInt("calib_version", CALIB_VERSION).apply()
-                            }
-                        )
-                    } else if (editUri != null) {
+                    if (editUri != null) {
                         EditorScreen(
                             uri = editUri!!,
                             lang = currentLang,
@@ -432,7 +424,8 @@ class MainActivity : ComponentActivity() {
         from: Int,
         label: String,
         lang: String,
-        onProgress: (Int, String) -> Unit
+        onProgress: (Int, String) -> Unit,
+        cancelled: () -> Boolean
     ): Int? {
         fun tr(th: String, en: String) = if (lang == "th") th else en
 
@@ -447,6 +440,7 @@ class MainActivity : ComponentActivity() {
         var bestTile = 0
         var bestPerPixel = Double.MAX_VALUE
         for ((i, t) in BENCH_TILES.withIndex()) {
+            if (cancelled()) return -1   // -1 = ผู้ใช้ยกเลิก
             onProgress(from + 8 + i * 7, tr("กำลังวัดความเร็ว GPU ($label, tile $t)...", "Measuring GPU speed ($label, tile $t)..."))
             val side = t + 2 * BENCH_PAD
             val probe = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
@@ -476,35 +470,45 @@ class MainActivity : ComponentActivity() {
     /**
      * ปรับแต่งเครื่อง: โหลดทุกโมเดลเพื่อให้ VVA ทดสอบ GPU และเลือก kernel ที่เร็วที่สุดเอง
      * (ผลถูกจำไว้ในแคช) แล้ววัดความเร็วแยกทีละโมเดลเพื่อเลือก tile
-     * คืนค่า null เมื่อสำเร็จ หรือข้อความ error
+     * คืนค่า null เมื่อสำเร็จ, CALIB_CANCELLED เมื่อผู้ใช้ยกเลิก หรือข้อความ error
+     * ทำอัตโนมัติครั้งเดียวตอนผู้ใช้กดอัปสเกลครั้งแรก (ดู runPipeline)
      */
-    private suspend fun calibrate(lang: String, onProgress: (Int, String) -> Unit): String? =
+    private suspend fun calibrate(
+        lang: String,
+        onProgress: (Int, String) -> Unit,
+        cancelled: () -> Boolean
+    ): String? =
         withContext(Dispatchers.Default) {
             fun tr(th: String, en: String) = if (lang == "th") th else en
             synchronized(engineLock) {
                 onProgress(5, tr("กำลังเตรียมระบบ...", "Preparing..."))
+                if (cancelled()) return@withContext CALIB_CANCELLED
 
                 // ---- โมเดลอนิเมะ ----
                 onProgress(10, tr("กำลังทดสอบ GPU (โมเดลอนิเมะ)...", "Testing the GPU (anime model)..."))
                 if (animeEngine == null) animeEngine = loadEngine(ANIME_FILE)
                 val anime = animeEngine
                 gpuProblem(anime, lang)?.let { return@withContext it }
-                val animeTile = benchEngine(anime!!, 10, tr("อนิเมะ", "anime"), lang, onProgress)
+                val animeTile = benchEngine(anime!!, 10, tr("อนิเมะ", "anime"), lang, onProgress, cancelled)
                     ?: return@withContext tr("วัดความเร็ว GPU ไม่สำเร็จ", "Failed to measure the GPU speed")
+                if (animeTile < 0) return@withContext CALIB_CANCELLED
 
                 // ---- โมเดลภาพถ่าย ----
+                if (cancelled()) return@withContext CALIB_CANCELLED
                 onProgress(50, tr("กำลังทดสอบ GPU (โมเดลภาพถ่าย)...", "Testing the GPU (photo model)..."))
                 if (photoEngine == null) photoEngine = loadEngine(PHOTO_FILE)
                 val photo = photoEngine
                 gpuProblem(photo, lang)?.let { return@withContext it }
-                val photoTile = benchEngine(photo!!, 50, tr("ภาพถ่าย", "photo"), lang, onProgress)
+                val photoTile = benchEngine(photo!!, 50, tr("ภาพถ่าย", "photo"), lang, onProgress, cancelled)
                     ?: return@withContext tr("วัดความเร็ว GPU ไม่สำเร็จ", "Failed to measure the GPU speed")
+                if (photoTile < 0) return@withContext CALIB_CANCELLED
 
                 tileAnime = animeTile
                 tilePhoto = photoTile
                 getSharedPreferences("maru_prefs", MODE_PRIVATE).edit()
                     .putInt("tile_anime", tileAnime)
                     .putInt("tile_photo", tilePhoto)
+                    .putInt("calib_version", CALIB_VERSION)
                     .apply()
             }
             onProgress(100, tr("เสร็จสิ้น", "Done"))
@@ -548,6 +552,24 @@ class MainActivity : ComponentActivity() {
         val input = decodeInput(uri)
             ?: return@withContext PipelineResult.Error(tr("อ่านภาพไม่สำเร็จ", "Cannot read the image"))
         if (cancelled()) return@withContext PipelineResult.Cancelled
+
+        // ปรับแต่งเครื่องอัตโนมัติครั้งเดียว ตอนกดอัปสเกลครั้งแรก (หรือหลังอัปเดตที่เปลี่ยนวิธีปรับแต่ง)
+        val calibratedNow = getSharedPreferences("maru_prefs", MODE_PRIVATE)
+            .getInt("calib_version", 0) >= CALIB_VERSION
+        if (!calibratedNow) {
+            onProgress(3, tr(
+                "ปรับแต่งเครื่องครั้งแรก (ทำครั้งเดียว อาจใช้เวลาสักครู่)...",
+                "First-time device setup (one time only, this can take a moment)..."
+            ))
+            val problem = calibrate(
+                lang,
+                { p, text -> onProgress(2 + p * 5 / 100, tr("ปรับแต่งเครื่อง: ", "Device setup: ") + text) },
+                { cancelled() }
+            )
+            if (problem == CALIB_CANCELLED) return@withContext PipelineResult.Cancelled
+            if (problem != null) return@withContext PipelineResult.Error(problem)
+            if (cancelled()) return@withContext PipelineResult.Cancelled
+        }
 
         val out: Bitmap = synchronized(engineLock) {
             // ---- ใช้โมเดลตามที่ผู้ใช้เลือก (ภาพปกติ / อนิเมะ) ----

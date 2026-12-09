@@ -32,6 +32,8 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -59,6 +61,8 @@ import com.maru.upscaler.beauty.FILTERS
 import com.maru.upscaler.beauty.FaceFinder
 import com.maru.upscaler.beauty.FaceGeo
 import com.maru.upscaler.beauty.ImageLoader
+import com.maru.upscaler.beauty.PersonFinder
+import com.maru.upscaler.beauty.PersonMask
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -88,6 +92,8 @@ fun EditorScreen(
     var loadFailed by remember { mutableStateOf(false) }
     var faces by remember { mutableStateOf<List<FaceGeo>?>(null) }   // null = กำลังหาใบหน้า
     var renderer by remember { mutableStateOf<BeautyRenderer?>(null) }
+    var person by remember { mutableStateOf<PersonMask?>(null) }
+    var personStatus by remember { mutableStateOf(0) }   // 0 = กำลังหา, 1 = พบตัวคน, 2 = ไม่พบ
     var params by remember { mutableStateOf(BeautyParams()) }
     var preview by remember { mutableStateOf<Bitmap?>(null) }
     var showOriginal by remember { mutableStateOf(false) }
@@ -118,6 +124,16 @@ fun EditorScreen(
         if (found.isNotEmpty()) {
             renderer = withContext(Dispatchers.Default) { BeautyRenderer(bmp, found) }
         }
+        val mask: PersonMask? = try {
+            withContext(Dispatchers.Default) { PersonFinder.detect(bmp) }
+        } catch (e: Exception) {
+            null
+        }
+        person = mask
+        personStatus = if (mask != null) 1 else 2
+        if (mask != null) {
+            renderer = withContext(Dispatchers.Default) { BeautyRenderer(bmp, found, mask) }
+        }
     }
 
     // วาดพรีวิวใหม่เมื่อค่าเปลี่ยน (หน่วงนิดเดียวให้การลากสไลเดอร์ลื่น)
@@ -131,12 +147,13 @@ fun EditorScreen(
         if (saving) return
         saving = true
         val faceList = faces ?: emptyList()
+        val personMask = person
         val p = params
         scope.launch {
             val out: Bitmap? = try {
                 withContext<Bitmap?>(Dispatchers.Default) {
                     val full = ImageLoader.load(context, uri, 0) ?: return@withContext null
-                    BeautyRenderer(full, faceList).render(p)
+                    BeautyRenderer(full, faceList, personMask).render(p)
                 }
             } catch (e: Throwable) {
                 null
@@ -226,6 +243,40 @@ fun EditorScreen(
             } else {
                 CircularProgressIndicator(color = cs.onBackground)
             }
+        }
+
+        // ---- แต่งสี/ฟิลเตอร์เฉพาะตัวคน ----
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = tr("ฟิลเตอร์/ปรับสีเฉพาะตัวคน", "Filters & colour on the person only"),
+                    color = cs.onBackground,
+                    fontSize = 14.sp
+                )
+                Text(
+                    text = when {
+                        !params.personOnly -> tr("ปิดอยู่: แต่งทั้งภาพ", "Off: the whole photo is edited")
+                        personStatus == 0 -> tr("กำลังหาตัวคน...", "Looking for the person...")
+                        personStatus == 2 -> tr("ไม่พบตัวคน: แต่งทั้งภาพ", "No person found: editing the whole photo")
+                        else -> tr("พื้นหลังไม่ถูกแตะ", "The background is left untouched")
+                    },
+                    color = cs.onSurfaceVariant,
+                    fontSize = 12.sp
+                )
+            }
+            Switch(
+                checked = params.personOnly,
+                onCheckedChange = { params = params.copy(personOnly = it) },
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = cs.background,
+                    checkedTrackColor = cs.onBackground,
+                    uncheckedThumbColor = cs.onSurfaceVariant,
+                    uncheckedTrackColor = cs.surfaceVariant
+                )
+            )
         }
 
         // ---- แท็บ ----

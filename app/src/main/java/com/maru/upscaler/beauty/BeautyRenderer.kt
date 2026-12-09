@@ -7,7 +7,11 @@ import android.graphics.Bitmap
  * ผลของสองขั้นแรก (ซึ่งหนัก) ถูกจำไว้ ถ้าผู้ใช้ปรับแค่สี/ฟิลเตอร์จะไม่ต้องคำนวณใหม่
  * ใช้ได้ทั้งภาพพรีวิวขนาดเล็กและภาพความละเอียดเต็มตอนบันทึก (ตำแหน่งใบหน้าเก็บเป็นสัดส่วน 0..1)
  */
-class BeautyRenderer(private val base: Bitmap, private val faces: List<FaceGeo>) {
+class BeautyRenderer(
+    private val base: Bitmap,
+    private val faces: List<FaceGeo>,
+    private val person: PersonMask? = null
+) {
 
     private val w = base.width
     private val h = base.height
@@ -22,9 +26,39 @@ class BeautyRenderer(private val base: Bitmap, private val faces: List<FaceGeo>)
 
     @Synchronized
     fun render(p: BeautyParams): Bitmap {
-        val px = geometry(p).copyOf()
-        ColorOps.apply(px, p)
+        val geo = geometry(p)
+        val px = geo.copyOf()
+        val changed = ColorOps.apply(px, p)
+        val mask = person
+        // ฟิลเตอร์/ปรับสีใช้เฉพาะตัวคน: พื้นหลังคืนเป็นพิกเซลก่อนปรับสี
+        if (changed && p.personOnly && mask != null) restoreBackground(px, geo, mask)
         return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
+    }
+
+    private fun restoreBackground(edited: IntArray, original: IntArray, mask: PersonMask) {
+        for (y in 0 until h) {
+            val ny = (y + 0.5f) / h
+            for (x in 0 until w) {
+                val a = mask.sample((x + 0.5f) / w, ny)
+                if (a >= 0.999f) continue
+                val i = y * w + x
+                if (a <= 0.001f) {
+                    edited[i] = original[i]
+                    continue
+                }
+                val e = edited[i]
+                val o = original[i]
+                val r = mix((o shr 16) and 0xFF, (e shr 16) and 0xFF, a)
+                val g = mix((o shr 8) and 0xFF, (e shr 8) and 0xFF, a)
+                val b = mix(o and 0xFF, e and 0xFF, a)
+                edited[i] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+            }
+        }
+    }
+
+    private fun mix(orig: Int, edited: Int, a: Float): Int {
+        val v = orig + a * (edited - orig)
+        return if (v <= 0f) 0 else if (v >= 255f) 255 else (v + 0.5f).toInt()
     }
 
     private fun geometry(p: BeautyParams): IntArray {

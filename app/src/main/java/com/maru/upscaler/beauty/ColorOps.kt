@@ -3,7 +3,8 @@ package com.maru.upscaler.beauty
 /** ปรับสี + ฟิลเตอร์ ทำทีละพิกเซลบนอาร์เรย์ ARGB (ภาพทึบแสง) */
 object ColorOps {
 
-    fun apply(px: IntArray, p: BeautyParams) {
+    /** คืน true ถ้ามีการเปลี่ยนสีจริง */
+    fun apply(px: IntArray, p: BeautyParams): Boolean {
         val preset = FILTERS[p.filter.coerceIn(0, FILTERS.size - 1)]
         val k = p.filterStrength.coerceIn(0f, 1f)
         val brightness = p.brightness + preset.brightness * k
@@ -16,7 +17,7 @@ object ColorOps {
 
         if (brightness == 0f && contrast == 0f && saturation == 0f && warmth == 0f &&
             tint == 0f && fade == 0f && mono == 0f
-        ) return
+        ) return false
 
         val brightAdd = brightness * 70f
         val contrastFactor = if (contrast >= 0f) 1f + contrast * 0.9f else 1f + contrast * 0.7f
@@ -57,6 +58,7 @@ object ColorOps {
 
             px[i] = (0xFF shl 24) or (clamp255(r) shl 16) or (clamp255(g) shl 8) or clamp255(b)
         }
+        return true
     }
 
     private fun clamp255(v: Float): Int =

@@ -11,7 +11,8 @@ data class BeautyParams(
     val smooth: Float = 0f,          // ผิวเรียบเนียน
     val whiten: Float = 0f,          // ผิวสว่างขึ้น
     val slim: Float = 0f,            // หน้าเรียว
-    val eyes: Float = 0f             // ตาโต
+    val eyes: Float = 0f,            // ตาโต
+    val personOnly: Boolean = true   // ฟิลเตอร์/ปรับสี ใช้เฉพาะตัวคน ไม่แตะพื้นหลัง
 )
 
 /** ฟิลเตอร์สำเร็จรูป: ชุดค่าปรับสีที่ผสมกับค่าที่ผู้ใช้ปรับเอง */
