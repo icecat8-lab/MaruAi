@@ -100,8 +100,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.exifinterface.media.ExifInterface
+import com.maru.upscaler.ui.CalibrationScreen
 import com.maru.upscaler.ui.EditorScreen
+import com.maru.upscaler.ui.ErrorCard
 import com.maru.upscaler.ui.HomeContent
+import com.maru.upscaler.ui.IdleCard
+import com.maru.upscaler.ui.IosSegmented
+import com.maru.upscaler.ui.PulsingLogo
 import com.maru.upscaler.ui.IosButton
 import com.maru.upscaler.ui.IosEasing
 import com.maru.upscaler.ui.IosIconButton
@@ -301,6 +306,8 @@ class MainActivity : ComponentActivity() {
             var currentLang by remember { mutableStateOf(savedLang) }
             var modelMode by remember { mutableStateOf(savedModel) }
             var editUri by remember { mutableStateOf<Uri?>(null) }
+            var calibrating by remember { mutableStateOf(false) }
+            var startAtHome by remember { mutableStateOf(true) }
 
             val darkTheme = when (themeMode) {
                 1 -> false
@@ -333,7 +340,30 @@ class MainActivity : ComponentActivity() {
                             onSave = { bitmap -> saveToGallery(bitmap, "MaruEdit") },
                             onSaved = { editUri = null }
                         )
+                    } else if (calibrating) {
+                        // เข้าเมนูอัปสเกลครั้งแรก: บังคับปรับแต่งเครื่องให้เสร็จก่อน แล้วเข้าหน้าอัปสเกลต่อทันที
+                        CalibrationScreen(
+                            lang = currentLang,
+                            onCalibrate = { onProgress, cancelled ->
+                                val problem = calibrate(currentLang, onProgress, cancelled)
+                                if (problem == CALIB_CANCELLED) "" else problem
+                            },
+                            onDone = {
+                                startAtHome = false
+                                calibrating = false
+                            },
+                            onBack = {
+                                startAtHome = true
+                                calibrating = false
+                            }
+                        )
                     } else MainScreen(
+                        startAtHome = startAtHome,
+                        isCalibrated = { isCalibratedNow() },
+                        onNeedCalibration = {
+                            startAtHome = true
+                            calibrating = true
+                        },
                         themeMode = themeMode,
                         onThemeChange = { newTheme ->
                             themeMode = newTheme
@@ -353,7 +383,10 @@ class MainActivity : ComponentActivity() {
                         onUpscale = { uri, lang, onProgress -> runPipeline(uri, lang, onProgress) },
                         onCancel = { cancelAllRuns() },
                         onSave = { bitmap -> saveToGallery(bitmap) },
-                        onOpenEditor = { uri -> editUri = uri }
+                        onOpenEditor = { uri ->
+                            startAtHome = true
+                            editUri = uri
+                        }
                     )
                     }
                 }
@@ -474,6 +507,9 @@ class MainActivity : ComponentActivity() {
      * คืนค่า null เมื่อสำเร็จ, CALIB_CANCELLED เมื่อผู้ใช้ยกเลิก หรือข้อความ error
      * ทำอัตโนมัติครั้งเดียวตอนผู้ใช้กดอัปสเกลครั้งแรก (ดู runPipeline)
      */
+    private fun isCalibratedNow(): Boolean =
+        getSharedPreferences("maru_prefs", MODE_PRIVATE).getInt("calib_version", 0) >= CALIB_VERSION
+
     private suspend fun calibrate(
         lang: String,
         onProgress: (Int, String) -> Unit,
@@ -795,6 +831,9 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun MainScreen(
+    startAtHome: Boolean,
+    isCalibrated: () -> Boolean,
+    onNeedCalibration: () -> Unit,
     themeMode: Int,
     onThemeChange: (Int) -> Unit,
     lang: String,
@@ -818,7 +857,7 @@ fun MainScreen(
     var statusText by remember { mutableStateOf("") }
     var etaSeconds by remember { mutableStateOf<Int?>(null) }
     var showSettings by remember { mutableStateOf(false) }
-    var atHome by remember { mutableStateOf(true) }   // หน้าหลักตอนเปิดแอป (โลโก้ใหญ่ + ปุ่มอัปสเกล/แต่งรูป)
+    var atHome by remember { mutableStateOf(startAtHome) }   // หน้าหลักตอนเปิดแอป (โลโก้ใหญ่ + ปุ่มอัปสเกล/แต่งรูป)
     var sliderPosition by remember { mutableStateOf(0.5f) }
     var userTouched by remember { mutableStateOf(false) }
     var job by remember { mutableStateOf<Job?>(null) }
@@ -1053,18 +1092,26 @@ fun MainScreen(
                     }
                 }
 
-                if (atHome) {
-                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                        HomeContent(
-                            lang = lang,
-                            onUpscale = { atHome = false },
-                            onEdit = { editPicker.launch("image/*") }
-                        )
-                    }
+                AnimatedContent(
+                    targetState = atHome,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    transitionSpec = {
+                        (fadeIn(animationSpec = tween(280, easing = IosEasing)) +
+                            slideInHorizontally(animationSpec = iosSpring(400f)) { w -> if (targetState) -w / 6 else w / 6 }) togetherWith
+                            fadeOut(animationSpec = tween(160))
+                    },
+                    label = "home"
+                ) { home ->
+                if (home) {
+                    HomeContent(
+                        lang = lang,
+                        // เข้าเมนูอัปสเกลครั้งแรกต้องปรับแต่งเครื่องก่อน (บังคับ)
+                        onUpscale = { if (isCalibrated()) atHome = false else onNeedCalibration() },
+                        onEdit = { editPicker.launch("image/*") }
+                    )
                 } else Column(
                     modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
+                        .fillMaxSize()
                         .padding(horizontal = 16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
@@ -1082,13 +1129,7 @@ fun MainScreen(
                         label = "phase"
                     ) { p ->
                         when (p) {
-                            Phase.Idle -> CardBox {
-                                Text(
-                                    text = tr("ยังไม่ได้เลือกรูปภาพ", "No image selected"),
-                                    color = cs.onSurfaceVariant,
-                                    fontSize = 14.sp
-                                )
-                            }
+                            Phase.Idle -> IdleCard(lang = lang, onPick = { picker.launch("image/*") })
 
                             Phase.Processing -> CardBox {
                                 ProcessingView(
@@ -1099,14 +1140,7 @@ fun MainScreen(
                                 )
                             }
 
-                            Phase.Error -> CardBox {
-                                Text(
-                                    text = errorText ?: "",
-                                    color = cs.error,
-                                    fontSize = 14.sp,
-                                    modifier = Modifier.padding(24.dp)
-                                )
-                            }
+                            Phase.Error -> ErrorCard(text = errorText ?: "")
 
                             Phase.Result -> {
                                 val data = shown
@@ -1208,6 +1242,7 @@ fun MainScreen(
 
                     Spacer(modifier = Modifier.height(12.dp))
                 }
+                }
             }
         }
     }
@@ -1215,37 +1250,15 @@ fun MainScreen(
 
 @Composable
 private fun ModelPicker(selected: Int, lang: String, onSelect: (Int) -> Unit) {
-    val cs = MaterialTheme.colorScheme
-    val labels = listOf(
-        MainActivity.MODEL_PHOTO to (if (lang == "th") "ภาพปกติ" else "Photo"),
-        MainActivity.MODEL_ANIME to (if (lang == "th") "อนิเมะ" else "Anime")
+    IosSegmented(
+        options = listOf(
+            MainActivity.MODEL_PHOTO.toString() to (if (lang == "th") "ภาพปกติ" else "Photo"),
+            MainActivity.MODEL_ANIME.toString() to (if (lang == "th") "อนิเมะ" else "Anime")
+        ),
+        selectedKey = selected.toString(),
+        onSelect = { onSelect(it.toInt()) },
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)
     )
-    Row(
-        modifier = Modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(cs.surfaceVariant)
-            .padding(3.dp)
-    ) {
-        labels.forEach { (id, label) ->
-            val on = id == selected
-            Box(
-                modifier = Modifier
-                    .width(110.dp)
-                    .height(36.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(if (on) cs.onSurface else Color.Transparent)
-                    .iosClickable(pressedScale = 1f, role = Role.RadioButton) { onSelect(id) },
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = label,
-                    fontSize = 14.sp,
-                    fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (on) cs.background else cs.onSurfaceVariant
-                )
-            }
-        }
-    }
 }
 
 @Composable
@@ -1304,6 +1317,8 @@ private fun ProcessingView(
             .padding(horizontal = 32.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
+        PulsingLogo(size = 72.dp)
+        Spacer(modifier = Modifier.height(20.dp))
         Text(
             text = if (thai) "กำลังประมวลผล" else "Processing",
             fontSize = 14.sp,
@@ -1384,7 +1399,7 @@ private fun ResultView(
                 afterLabel = afterLabel,
                 modifier = Modifier
                     .aspectRatio(ratio)
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(22.dp))
             )
         }
         Spacer(modifier = Modifier.height(8.dp))
@@ -1472,19 +1487,19 @@ private fun CompareView(
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .padding(8.dp)
-                .background(Color(0x99000000), RoundedCornerShape(6.dp))
-                .padding(horizontal = 8.dp, vertical = 3.dp)
+                .background(Color(0x99000000), RoundedCornerShape(10.dp))
+                .padding(horizontal = 10.dp, vertical = 4.dp)
         ) {
-            Text(beforeLabel, color = Color.White, fontSize = 11.sp)
+            Text(beforeLabel, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
         }
         Box(
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(8.dp)
-                .background(Color(0x99000000), RoundedCornerShape(6.dp))
-                .padding(horizontal = 8.dp, vertical = 3.dp)
+                .background(Color(0x99000000), RoundedCornerShape(10.dp))
+                .padding(horizontal = 10.dp, vertical = 4.dp)
         ) {
-            Text(afterLabel, color = Color.White, fontSize = 11.sp)
+            Text(afterLabel, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
         }
     }
 }

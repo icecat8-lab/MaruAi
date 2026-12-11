@@ -16,7 +16,7 @@
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
         android:label="Maru AI"
-        android:theme="@android:style/Theme.NoTitleBar">
+        android:theme="@style/Theme.Maru">
 
         <activity
             android:name=".MainActivity"

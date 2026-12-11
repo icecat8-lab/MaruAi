@@ -1,16 +1,20 @@
 package com.maru.upscaler.ui
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -24,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -116,5 +121,57 @@ fun IosIconButton(
         contentAlignment = Alignment.Center
     ) {
         content()
+    }
+}
+
+
+/**
+ * Segmented control แบบ iOS: ตัวเลือกที่เลือกอยู่เป็นแคปซูลสีเด่น เปลี่ยนสีนุ่มๆ ตอนสลับ
+ * options = รายการ (key, ป้ายชื่อ)
+ */
+@Composable
+fun IosSegmented(
+    options: List<Pair<String, String>>,
+    selectedKey: String,
+    onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val cs = MaterialTheme.colorScheme
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(11.dp))
+            .background(cs.surfaceVariant)
+            .padding(3.dp)
+    ) {
+        options.forEach { (key, label) ->
+            val on = key == selectedKey
+            val bg by animateColorAsState(
+                targetValue = if (on) cs.onSurface else Color.Transparent,
+                animationSpec = tween(220),
+                label = "segmentBg"
+            )
+            val fg by animateColorAsState(
+                targetValue = if (on) cs.background else cs.onSurfaceVariant,
+                animationSpec = tween(220),
+                label = "segmentFg"
+            )
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(34.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(bg)
+                    .iosClickable(pressedScale = 0.97f, role = Role.RadioButton) { onSelect(key) },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = label,
+                    color = fg,
+                    fontSize = 14.sp,
+                    fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
+                    maxLines = 1
+                )
+            }
+        }
     }
 }

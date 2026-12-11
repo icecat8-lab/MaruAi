@@ -106,7 +106,7 @@ fun MaruLogo(size: Dp, modifier: Modifier = Modifier) {
     }
 }
 
-/** หน้าหลักตอนเปิดแอป: โลโก้ใหญ่ ชื่อแอป และสองปุ่มใหญ่ (อัปสเกล / แต่งรูป) */
+/** หน้าหลักตอนเปิดแอป: โลโก้ใหญ่ และสองปุ่มใหญ่ (อัปสเกลภาพ / แต่งรูป) */
 @Composable
 fun HomeContent(lang: String, onUpscale: () -> Unit, onEdit: () -> Unit) {
     val cs = MaterialTheme.colorScheme
@@ -135,30 +135,13 @@ fun HomeContent(lang: String, onUpscale: () -> Unit, onEdit: () -> Unit) {
                 scaleY = sc
             }
         ) {
-            MaruLogo(size = 176.dp)
-            Spacer(modifier = Modifier.height(28.dp))
-            Text(
-                text = "Maru AI",
-                color = cs.onBackground,
-                fontSize = 38.sp,
-                fontWeight = FontWeight.Bold
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = tr(
-                    "ขยายภาพ x4 ด้วย AI และแต่งรูปในเครื่อง ไม่ต้องใช้อินเทอร์เน็ต",
-                    "4x AI upscaling and photo editing, all on your device"
-                ),
-                color = cs.onSurfaceVariant,
-                fontSize = 15.sp,
-                textAlign = TextAlign.Center
-            )
+            MaruLogo(size = 200.dp)
         }
 
         Spacer(modifier = Modifier.weight(1.1f))
 
         IosButton(
-            text = tr("อัปสเกลรูป x4", "Upscale 4x"),
+            text = tr("อัปสเกลภาพ", "Upscale Image"),
             onClick = onUpscale,
             modifier = Modifier.fillMaxWidth()
         )
