@@ -36,8 +36,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -83,7 +81,6 @@ import kotlinx.coroutines.withContext
 
 private const val PREVIEW_EDGE = 1600
 private const val THUMB_SIZE = 128
-private val IosGreen = Color(0xFF34C759)
 private val PanelHeight = 216.dp
 
 /**
@@ -371,8 +368,8 @@ fun EditorScreen(
                 Column(modifier = Modifier.fillMaxSize()) {
                     when (t) {
                         0 -> {
-                            PersonRow(params.personOnly, personStatus, lang) { params = params.copy(personOnly = it) }
-                            Spacer(modifier = Modifier.height(6.dp))
+                            PersonCaption(personStatus, lang)
+                            Spacer(modifier = Modifier.height(4.dp))
                             Row(
                                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -393,7 +390,7 @@ fun EditorScreen(
                         }
 
                         1 -> {
-                            PersonRow(params.personOnly, personStatus, lang) { params = params.copy(personOnly = it) }
+                            PersonCaption(personStatus, lang)
                             SliderRow(tr("สว่าง", "Brightness"), params.brightness, -1f..1f, true) { params = params.copy(brightness = it) }
                             SliderRow(tr("คอนทราสต์", "Contrast"), params.contrast, -1f..1f, true) { params = params.copy(contrast = it) }
                             SliderRow(tr("ความสด", "Saturation"), params.saturation, -1f..1f, true) { params = params.copy(saturation = it) }
@@ -404,8 +401,9 @@ fun EditorScreen(
                             FaceHint(faces, lang)
                             SliderRow(tr("เรียบเนียน", "Smooth"), params.smooth, 0f..1f, faceReady) { params = params.copy(smooth = it) }
                             SliderRow(tr("ผิวสว่าง", "Brighten"), params.whiten, 0f..1f, faceReady) { params = params.copy(whiten = it) }
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Caption(tr("ปรับเฉพาะผิวหน้า ไม่เบลอผม คิ้ว ตา หรือปาก", "Only the skin is touched; hair, brows, eyes and lips stay sharp"))
+                            SliderRow(tr("สีผิว", "Skin tone"), params.skinTone, -1f..1f, faceReady) { params = params.copy(skinTone = it) }
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Caption(tr("สีผิว: ซ้าย = ชมพู ขวา = ทองแทน เก็บเนื้อผิวไว้ ไม่เบลอผม คิ้ว ตา ปาก", "Skin tone: left = rosy, right = golden. Skin texture, hair, brows, eyes and lips stay sharp"))
                         }
 
                         else -> {
@@ -480,45 +478,19 @@ private fun FilterThumb(name: String, thumb: Bitmap?, selected: Boolean, onClick
 }
 
 @Composable
-private fun PersonRow(checked: Boolean, status: Int, lang: String, onChange: (Boolean) -> Unit) {
-    val cs = MaterialTheme.colorScheme
-    fun tr(th: String, en: String) = if (lang == "th") th else en
-    Row(
-        modifier = Modifier.fillMaxWidth().height(44.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = tr("เฉพาะตัวคน", "Person only"),
-                color = cs.onBackground,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Medium
-            )
-            Text(
-                text = when {
-                    !checked -> tr("แต่งทั้งภาพ", "Editing the whole photo")
-                    status == 0 -> tr("กำลังหาตัวคน...", "Looking for the person...")
-                    status == 2 -> tr("ไม่พบตัวคน แต่งทั้งภาพ", "No person found: editing the whole photo")
-                    else -> tr("พื้นหลังไม่ถูกแตะ", "The background is left untouched")
-                },
-                color = cs.onSurfaceVariant,
-                fontSize = 12.sp,
-                maxLines = 1
-            )
-        }
-        Switch(
-            checked = checked,
-            onCheckedChange = onChange,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = Color.White,
-                checkedTrackColor = IosGreen,
-                checkedBorderColor = IosGreen,
-                uncheckedThumbColor = Color.White,
-                uncheckedTrackColor = cs.surfaceVariant,
-                uncheckedBorderColor = cs.surfaceVariant
-            )
-        )
+private fun PersonCaption(status: Int, lang: String) {
+    val text = when (status) {
+        0 -> if (lang == "th") "กำลังหาตัวคน..." else "Looking for the person..."
+        2 -> if (lang == "th") "ไม่พบตัวคน ปรับทั้งภาพ" else "No person found: adjusting the whole photo"
+        else -> if (lang == "th") "ปรับเฉพาะตัวคน พื้นหลังไม่ถูกแตะ" else "Applied to the person only; the background is untouched"
     }
+    Text(
+        text = text,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        fontSize = 12.sp,
+        maxLines = 1,
+        modifier = Modifier.height(24.dp)
+    )
 }
 
 @Composable

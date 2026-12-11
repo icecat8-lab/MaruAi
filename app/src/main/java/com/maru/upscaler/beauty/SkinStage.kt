@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.max
@@ -19,7 +20,9 @@ internal class SkinStage(private val src: Bitmap, private val faces: List<FaceGe
 
     private companion object {
         const val DS_EDGE = 720f        // ภาพย่อที่ใช้คำนวณ
-        const val EPS = 0.004f          // ยิ่งมากยิ่งเรียบ (ขอบที่ชันกว่านี้ยังคงอยู่)
+        const val EPS = 0.006f          // ยิ่งมากยิ่งเรียบ (ขอบที่ชันกว่านี้ยังคงอยู่)
+        const val TEXTURE_KEEP = 0.65f  // เก็บเนื้อผิวละเอียด (รูขุมขน) ไว้กี่ส่วน ทำให้ผิวเนียนแต่ไม่เหมือนพลาสติก
+        const val MAX_SMOOTH = 0.85f    // เรียบเนียนสูงสุดที่ slider = 100
         const val SKIN_SIGMA = 16f      // ความกว้างของช่วงสีที่ถือว่าเป็นสีผิว (หน่วย Cb/Cr)
     }
 
@@ -30,6 +33,11 @@ internal class SkinStage(private val src: Bitmap, private val faces: List<FaceGe
     private var sr = FloatArray(0)
     private var sg = FloatArray(0)
     private var sb = FloatArray(0)
+
+    // ภาพย่อต้นฉบับ (ก่อนเกลี่ยผิว) ใช้แยกเนื้อผิวละเอียดที่หายไปตอนย่อภาพ
+    private var orR = FloatArray(0)
+    private var orG = FloatArray(0)
+    private var orB = FloatArray(0)
 
     // กรอบบริเวณใบหน้า (สัดส่วน 0..1) ใช้จำกัดพื้นที่ที่ต้องวนประมวลผล
     private var nx0 = 0f
@@ -143,23 +151,31 @@ internal class SkinStage(private val src: Bitmap, private val faces: List<FaceGe
             gg[i] = ((c shr 8) and 0xFF) / 255f
             bb[i] = (c and 0xFF) / 255f
         }
-        val radius = max(2, (faceW * 0.035f).toInt())
+        val radius = max(2, (faceW * 0.02f).toInt())
         sr = BoxFilter.guided(rr, mw, mh, radius, EPS)
         sg = BoxFilter.guided(gg, mw, mh, radius, EPS)
         sb = BoxFilter.guided(bb, mw, mh, radius, EPS)
+        orR = rr
+        orG = gg
+        orB = bb
         ready = true
     }
 
-    /** ผสมผลลงในอาร์เรย์พิกเซลความละเอียดของ src (px.size = w*h) */
-    fun apply(px: IntArray, w: Int, h: Int, smooth: Float, whiten: Float) {
+    /**
+     * ผสมผลลงในอาร์เรย์พิกเซลความละเอียดของ src (px.size = w*h)
+     * - smooth: เกลี่ยผิวช่วงความถี่กลาง (สิว ฝ้า รอยคล้ำ) แต่เก็บเนื้อผิวละเอียดไว้บางส่วน (frequency separation)
+     * - whiten: ยกความสว่างโดยคงเฉดสี ไม่ให้ผิวซีดเทา
+     * - tone: สีผิว ชมพู(-) .. ทองแทน(+)
+     */
+    fun apply(px: IntArray, w: Int, h: Int, smooth: Float, whiten: Float, tone: Float) {
         if (!ready) prepare()
-        if (smooth <= 0f && whiten <= 0f) return
+        if (smooth <= 0f && whiten <= 0f && tone == 0f) return
         val x0 = floor(nx0 * w).toInt().coerceIn(0, w - 1)
         val x1 = floor(nx1 * w).toInt().coerceIn(0, w - 1)
         val y0 = floor(ny0 * h).toInt().coerceIn(0, h - 1)
         val y1 = floor(ny1 * h).toInt().coerceIn(0, h - 1)
-        val sm = smooth * 0.95f
-        val wk = whiten * 0.32f
+        val sm = smooth * MAX_SMOOTH
+        val wk = whiten * 0.30f
         val fxScale = mw.toFloat() / w
         val fyScale = mh.toFloat() / h
 
@@ -176,15 +192,44 @@ internal class SkinStage(private val src: Bitmap, private val faces: List<FaceGe
                 var b = (c and 0xFF).toFloat()
                 if (sm > 0f) {
                     val a = sm * wgt
-                    r += a * (sample(sr, fx, fy) * 255f - r)
-                    g += a * (sample(sg, fx, fy) * 255f - g)
-                    b += a * (sample(sb, fx, fy) * 255f - b)
+                    // เป้าหมาย = ผิวที่เกลี่ยแล้ว + เนื้อผิวละเอียด (ต่างจากภาพย่อ) บางส่วน
+                    val tr = sample(sr, fx, fy) * 255f + TEXTURE_KEEP * (r - sample(orR, fx, fy) * 255f)
+                    val tg = sample(sg, fx, fy) * 255f + TEXTURE_KEEP * (g - sample(orG, fx, fy) * 255f)
+                    val tb = sample(sb, fx, fy) * 255f + TEXTURE_KEEP * (b - sample(orB, fx, fy) * 255f)
+                    r += a * (tr - r)
+                    g += a * (tg - g)
+                    b += a * (tb - b)
                 }
                 if (wk > 0f) {
                     val k = wk * wgt
-                    r += k * (255f - r)
-                    g += k * (255f - g)
-                    b += k * (255f - b)
+                    val lum = 0.299f * r + 0.587f * g + 0.114f * b
+                    if (lum > 1f) {
+                        // ยกความสว่างโดยคูณทุกช่องด้วยตัวเลขเดียวกัน (คงเฉดสี) และไม่ให้ช่องใดล้น 255
+                        val target = lum + k * (255f - lum) * 0.6f
+                        var f = target / lum
+                        val mx = max(r, max(g, b))
+                        if (mx * f > 255f) f = 255f / mx
+                        r *= f
+                        g *= f
+                        b *= f
+                        val ny = lum * f
+                        val keep = 1f - 0.4f * k   // ลดความอิ่มสีเล็กน้อยให้ผิวดูใสขึ้น
+                        r = ny + (r - ny) * keep
+                        g = ny + (g - ny) * keep
+                        b = ny + (b - ny) * keep
+                    }
+                }
+                if (tone != 0f) {
+                    val t = abs(tone) * wgt
+                    if (tone > 0f) {
+                        r += 9f * t
+                        g += 4f * t
+                        b -= 9f * t
+                    } else {
+                        r += 8f * t
+                        g -= 5f * t
+                        b += 2f * t
+                    }
                 }
                 px[i] = (0xFF shl 24) or (clamp255(r) shl 16) or (clamp255(g) shl 8) or clamp255(b)
             }

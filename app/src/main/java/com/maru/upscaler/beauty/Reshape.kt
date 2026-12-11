@@ -1,6 +1,7 @@
 package com.maru.upscaler.beauty
 
 import android.graphics.PointF
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
@@ -11,10 +12,9 @@ import kotlin.math.min
  * ทั้งหมดเป็นการบิดภาพเฉพาะที่ ใช้เฉพาะบริเวณรอบจุดนั้น ไม่แตะส่วนอื่นของภาพ
  */
 internal object Reshape {
-    private const val SLIM_STRENGTH = 0.14f   // ระยะดันกรามเทียบกับระยะถึงแกนกลางที่ slim = 1
-    private const val SLIM_RADIUS = 0.28f     // รัศมีของแต่ละจุดดัน เทียบกับความกว้างใบหน้า
+    private const val SLIM_MAX_SHIFT = 0.07f // ระยะที่ขอบกรามถูกดึงเข้า (ต่อข้าง) เทียบความกว้างหน้า ที่ slim = 1
     private const val EYE_RADIUS = 1.5f       // รัศมีขยายตา เทียบกับความกว้างตา
-    private const val EYE_STRENGTH = 0.45f    // ระดับขยายตาสูงสุด
+    private const val EYE_STRENGTH = 0.30f    // ระดับขยายตาสูงสุด (ไม่ให้เกินจนดูปลอม)
 
     fun apply(px: IntArray, w: Int, h: Int, faces: List<FaceGeo>, slim: Float, eyes: Float) {
         if (slim <= 0f && eyes <= 0f) return
@@ -64,33 +64,68 @@ internal object Reshape {
         val faceW = maxX - minX
         val faceH = maxY - minY
         if (faceW < 20f || faceH < 20f) return
-        val axisX = (minX + maxX) / 2f
-        val midY = minY + faceH * 0.45f   // ระดับจมูก/ปาก: ดันเฉพาะกรามครึ่งล่าง
-        val radius = faceW * SLIM_RADIUS
+        val midY = minY + faceH * 0.45f              // ระดับจมูก/ปาก: เริ่มเรียวจากตรงนี้ลงไป
+        val maxShift = faceW * SLIM_MAX_SHIFT * amount
 
-        // เลือกจุดบนขอบกรามให้ห่างกันพอ ไม่ให้การดันซ้อนกันจนเกินไป
-        val minGap = radius * 0.5f
-        val chosen = ArrayList<PointF>()
-        for (p in hull) {
-            if (p.y < midY) continue
-            var ok = true
-            for (c in chosen) {
-                val dx = c.x - p.x
-                val dy = c.y - p.y
-                if (dx * dx + dy * dy < minGap * minGap) {
-                    ok = false
-                    break
-                }
+        val x0 = max(0, floor(minX - faceW * 0.45f).toInt())
+        val x1 = min(w - 1, ceil(maxX + faceW * 0.45f).toInt())
+        val y0 = max(0, floor(midY).toInt())
+        val y1 = min(h - 1, ceil(maxY).toInt())
+        val rw = x1 - x0 + 1
+        val rh = y1 - y0 + 1
+        if (rw < 2 || rh < 2) return
+        val region = copyRegion(px, w, x0, y0, rw, rh)
+        val ext = FloatArray(2)
+
+        // บีบเข้าหาแกนกลางใบหน้าแบบต่อเนื่องทั้งแนวกราม (ไม่ใช่ดันทีละจุด) จึงไม่เป็นก้อนหรือเป็นคลื่น:
+        // แต่ละแถวหาขอบซ้าย-ขวาของใบหน้า แกนกลางของแถวนั้นคือจุดกึ่งกลาง (รองรับใบหน้าเอียง)
+        // ยิ่งใกล้ขอบหน้าเนื้อภาพยิ่งถูกดึงเข้า ส่วนนอกขอบหน้าค่อยๆ ลดจนเป็น 0 ไม่ให้ภาพฉีก
+        for (y in y0..y1) {
+            if (!rowExtent(hull, y + 0.5f, ext)) continue
+            val axis = (ext[0] + ext[1]) / 2f
+            val half = (ext[1] - ext[0]) / 2f
+            if (half < 4f) continue
+            val t = (y - midY) / (maxY - midY)
+            // มากสุดช่วงมุมกราม แล้วลดลงจนหายที่ปลายคาง
+            val v = smoothstep(0f, 0.45f, t) * (1f - smoothstep(0.8f, 1.05f, t))
+            if (v <= 0f) continue
+            for (x in x0..x1) {
+                val dx = x - axis
+                val u = abs(dx) / half
+                val g = if (u <= 1f) smoothstep(0.55f, 1f, u) else 1f - smoothstep(1f, 1.35f, u)
+                if (g <= 0f) continue
+                val shift = maxShift * v * g * (if (dx >= 0f) 1f else -1f)
+                px[y * w + x] = bilinear(region, rw, rh, x + shift - x0, (y - y0).toFloat())
             }
-            if (ok) chosen.add(p)
         }
+    }
 
-        for (p in chosen) {
-            val wy = ((p.y - midY) / (maxY - midY)).coerceIn(0f, 1f)
-            val k = amount * SLIM_STRENGTH * (0.35f + 0.65f * wy)
-            val mx = p.x + (axisX - p.x) * k
-            warpLocal(px, w, h, p.x, p.y, mx, p.y, radius)
+    /** หาขอบซ้าย-ขวาของรูปหลายเหลี่ยมนูนที่แถว y คืน false ถ้าแถวนั้นไม่ตัดรูป */
+    private fun rowExtent(hull: List<PointF>, y: Float, out: FloatArray): Boolean {
+        var lo = Float.MAX_VALUE
+        var hi = -Float.MAX_VALUE
+        var found = false
+        val n = hull.size
+        for (i in 0 until n) {
+            val a = hull[i]
+            val b = hull[(i + 1) % n]
+            if ((a.y <= y && y < b.y) || (b.y <= y && y < a.y)) {
+                val t = (y - a.y) / (b.y - a.y)
+                val x = a.x + t * (b.x - a.x)
+                if (x < lo) lo = x
+                if (x > hi) hi = x
+                found = true
+            }
         }
+        if (!found || hi - lo < 1f) return false
+        out[0] = lo
+        out[1] = hi
+        return true
+    }
+
+    private fun smoothstep(a: Float, b: Float, x: Float): Float {
+        val t = ((x - a) / (b - a)).coerceIn(0f, 1f)
+        return t * t * (3f - 2f * t)
     }
 
     /** ขยายรอบจุด (cx, cy) รัศมี r: ตรงกลางขยายมากที่สุด ลดลงจนเป็น 0 ที่ขอบวง */
@@ -113,38 +148,6 @@ internal object Reshape {
                 val t = 1f - d2 / r2
                 val scale = 1f - amount * t * t
                 px[y * w + x] = bilinear(region, rw, rh, cx + dx * scale - x0, cy + dy * scale - y0)
-            }
-        }
-    }
-
-    /** ดันเนื้อภาพรอบ c ให้ไปอยู่ที่ m (Interactive Image Warping แบบ Gustafsson) */
-    private fun warpLocal(
-        px: IntArray, w: Int, h: Int,
-        cx: Float, cy: Float, mx: Float, my: Float, r: Float
-    ) {
-        val x0 = max(0, floor(cx - r).toInt())
-        val x1 = min(w - 1, ceil(cx + r).toInt())
-        val y0 = max(0, floor(cy - r).toInt())
-        val y1 = min(h - 1, ceil(cy + r).toInt())
-        val rw = x1 - x0 + 1
-        val rh = y1 - y0 + 1
-        if (rw < 2 || rh < 2) return
-        val region = copyRegion(px, w, x0, y0, rw, rh)
-        val r2 = r * r
-        val ux = mx - cx
-        val uy = my - cy
-        val mc2 = ux * ux + uy * uy
-        if (mc2 < 0.0001f) return
-        for (y in y0..y1) {
-            for (x in x0..x1) {
-                val dx = x - cx
-                val dy = y - cy
-                val d2 = dx * dx + dy * dy
-                if (d2 >= r2) continue
-                val a = r2 - d2
-                val f = a / (a + mc2)
-                val k = f * f
-                px[y * w + x] = bilinear(region, rw, rh, x - k * ux - x0, y - k * uy - y0)
             }
         }
     }

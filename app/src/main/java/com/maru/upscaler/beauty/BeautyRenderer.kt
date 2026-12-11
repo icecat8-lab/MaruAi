@@ -21,6 +21,7 @@ class BeautyRenderer(
     private var geoPx: IntArray? = null
     private var geoSmooth = -1f
     private var geoWhiten = -1f
+    private var geoTone = 2f
     private var geoSlim = -1f
     private var geoEyes = -1f
 
@@ -30,8 +31,8 @@ class BeautyRenderer(
         val px = geo.copyOf()
         val changed = ColorOps.apply(px, p)
         val mask = person
-        // ฟิลเตอร์/ปรับสีใช้เฉพาะตัวคน: พื้นหลังคืนเป็นพิกเซลก่อนปรับสี
-        if (changed && p.personOnly && mask != null) restoreBackground(px, geo, mask)
+        // ฟิลเตอร์/ปรับสีใช้เฉพาะตัวคนเสมอ (ถ้าหาตัวคนเจอ): พื้นหลังคืนเป็นพิกเซลก่อนปรับสี
+        if (changed && mask != null) restoreBackground(px, geo, mask)
         return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
     }
 
@@ -62,12 +63,12 @@ class BeautyRenderer(
     }
 
     private fun geometry(p: BeautyParams): IntArray {
-        val needSkin = faces.isNotEmpty() && (p.smooth > 0f || p.whiten > 0f)
+        val needSkin = faces.isNotEmpty() && (p.smooth > 0f || p.whiten > 0f || p.skinTone != 0f)
         val needShape = faces.isNotEmpty() && (p.slim > 0f || p.eyes > 0f)
         if (!needSkin && !needShape) return basePx
 
         val cached = geoPx
-        if (cached != null && geoSmooth == p.smooth && geoWhiten == p.whiten &&
+        if (cached != null && geoSmooth == p.smooth && geoWhiten == p.whiten && geoTone == p.skinTone &&
             geoSlim == p.slim && geoEyes == p.eyes
         ) return cached
 
@@ -79,13 +80,14 @@ class BeautyRenderer(
                 stage.prepare()
                 skin = stage
             }
-            stage.apply(px, w, h, p.smooth, p.whiten)
+            stage.apply(px, w, h, p.smooth, p.whiten, p.skinTone)
         }
         if (needShape) Reshape.apply(px, w, h, faces, p.slim, p.eyes)
 
         geoPx = px
         geoSmooth = p.smooth
         geoWhiten = p.whiten
+        geoTone = p.skinTone
         geoSlim = p.slim
         geoEyes = p.eyes
         return px
