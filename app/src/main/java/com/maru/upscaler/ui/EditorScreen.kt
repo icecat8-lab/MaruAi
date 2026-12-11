@@ -44,6 +44,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -75,11 +76,11 @@ import com.maru.upscaler.beauty.ImageLoader
 import com.maru.upscaler.beauty.PersonFinder
 import com.maru.upscaler.beauty.PersonMask
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private const val PREVIEW_EDGE = 1600
+private const val PREVIEW_EDGE = 1280   // เล็กพอให้วาดใหม่ทันทีที่ลากสไลเดอร์
 private const val THUMB_SIZE = 128
 private val PanelHeight = 216.dp
 
@@ -152,11 +153,13 @@ fun EditorScreen(
         }
     }
 
-    // วาดพรีวิวใหม่เมื่อค่าเปลี่ยน (หน่วงนิดเดียวให้การลากสไลเดอร์ลื่น)
-    LaunchedEffect(params, renderer) {
+    // พรีวิวเรียลไทม์: ตัววาดตัวเดียววนทำงานกับค่าล่าสุดเสมอ (conflate) ทุกครั้งที่วาดเสร็จจะแสดงทันที
+    // ระหว่างลากสไลเดอร์จึงเห็นภาพเปลี่ยนตามนิ้วตลอด ไม่ต้องรอให้ปล่อยนิ้ว
+    LaunchedEffect(renderer) {
         val r = renderer ?: return@LaunchedEffect
-        delay(25)
-        preview = withContext(Dispatchers.Default) { r.render(params) }
+        snapshotFlow { params }.conflate().collect { p ->
+            preview = withContext(Dispatchers.Default) { r.render(p) }
+        }
     }
 
     fun doSave() {

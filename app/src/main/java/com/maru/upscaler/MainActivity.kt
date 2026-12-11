@@ -101,6 +101,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.exifinterface.media.ExifInterface
 import com.maru.upscaler.ui.EditorScreen
+import com.maru.upscaler.ui.HomeContent
 import com.maru.upscaler.ui.IosButton
 import com.maru.upscaler.ui.IosEasing
 import com.maru.upscaler.ui.IosIconButton
@@ -817,6 +818,7 @@ fun MainScreen(
     var statusText by remember { mutableStateOf("") }
     var etaSeconds by remember { mutableStateOf<Int?>(null) }
     var showSettings by remember { mutableStateOf(false) }
+    var atHome by remember { mutableStateOf(true) }   // หน้าหลักตอนเปิดแอป (โลโก้ใหญ่ + ปุ่มอัปสเกล/แต่งรูป)
     var sliderPosition by remember { mutableStateOf(0.5f) }
     var userTouched by remember { mutableStateOf(false) }
     var job by remember { mutableStateOf<Job?>(null) }
@@ -934,7 +936,10 @@ fun MainScreen(
                 Toast.LENGTH_SHORT
             ).show()
             // บันทึกสำเร็จแล้วกลับไปหน้าหลักที่ยังไม่ได้เลือกรูป (ถ้าบันทึกไม่สำเร็จจะอยู่หน้าเดิมให้กดซ้ำได้)
-            if (ok) resetAll()
+            if (ok) {
+                resetAll()
+                atHome = true
+            }
         }
     }
 
@@ -964,8 +969,10 @@ fun MainScreen(
         if (uri != null) onOpenEditor(uri)
     }
 
-    BackHandler(enabled = showSettings || hasContent) {
-        if (showSettings) showSettings = false else resetAll()
+    BackHandler(enabled = showSettings || hasContent || !atHome) {
+        if (showSettings) showSettings = false
+        else if (hasContent) resetAll()
+        else atHome = true
     }
 
     // เปลี่ยนหน้าหลัก <-> ตั้งค่า แบบ push ของ iOS (หน้าเดิมเลื่อนถอยหลังเล็กน้อย)
@@ -1012,6 +1019,7 @@ fun MainScreen(
                     val leftMode = when {
                         isProcessing -> 1
                         hasContent -> 2
+                        !atHome -> 3
                         else -> 0
                     }
                     Box(modifier = Modifier.size(44.dp), contentAlignment = Alignment.Center) {
@@ -1032,6 +1040,9 @@ fun MainScreen(
                                 2 -> IosIconButton(onClick = { resetAll() }) {
                                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = tr("ย้อนกลับ", "Back"), tint = cs.onBackground)
                                 }
+                                3 -> IosIconButton(onClick = { atHome = true }) {
+                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = tr("ย้อนกลับ", "Back"), tint = cs.onBackground)
+                                }
                                 else -> Spacer(modifier = Modifier.size(44.dp))
                             }
                         }
@@ -1042,7 +1053,15 @@ fun MainScreen(
                     }
                 }
 
-                Column(
+                if (atHome) {
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                        HomeContent(
+                            lang = lang,
+                            onUpscale = { atHome = false },
+                            onEdit = { editPicker.launch("image/*") }
+                        )
+                    }
+                } else Column(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
@@ -1168,19 +1187,11 @@ fun MainScreen(
                                     )
                                 }
 
-                                1 -> Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    IosButton(
-                                        text = tr("อัปสเกลรูป", "Upscale"),
-                                        onClick = { picker.launch("image/*") },
-                                        modifier = Modifier.width(150.dp)
-                                    )
-                                    IosButton(
-                                        text = tr("แต่งรูป", "Edit photo"),
-                                        onClick = { editPicker.launch("image/*") },
-                                        filled = false,
-                                        modifier = Modifier.width(150.dp)
-                                    )
-                                }
+                                1 -> IosButton(
+                                    text = tr("เลือกรูปภาพ", "Select Image"),
+                                    onClick = { picker.launch("image/*") },
+                                    modifier = Modifier.width(200.dp)
+                                )
 
                                 else -> Spacer(modifier = Modifier.height(50.dp))
                             }
