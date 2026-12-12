@@ -82,7 +82,7 @@ import kotlinx.coroutines.withContext
 
 private const val PREVIEW_EDGE = 1280   // เล็กพอให้วาดใหม่ทันทีที่ลากสไลเดอร์
 private const val THUMB_SIZE = 128
-private val PanelHeight = 216.dp
+private val PanelHeight = 200.dp
 
 /**
  * หน้าแต่งรูป (สไตล์ iOS): ฟิลเตอร์ ปรับสี ผิวเรียบเนียน/สว่าง หน้าเรียว ตาโต
@@ -111,7 +111,6 @@ fun EditorScreen(
     var thumbs by remember { mutableStateOf<List<Bitmap>>(emptyList()) }
     var params by remember { mutableStateOf(BeautyParams()) }
     var preview by remember { mutableStateOf<Bitmap?>(null) }
-    var showOriginal by remember { mutableStateOf(false) }
     var tab by remember { mutableStateOf(0) }
     var saving by remember { mutableStateOf(false) }
 
@@ -256,68 +255,28 @@ fun EditorScreen(
             }
         }
 
-        // ---------------------------------------------------------- พรีวิว (แตะค้างเพื่อดูต้นฉบับ)
+        // ---------------------------------------------------------- พรีวิว
         Box(
-            modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp),
+            modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
             contentAlignment = Alignment.Center
         ) {
-            val shown = if (showOriginal) working else preview
+            val shown = preview
             if (shown != null) {
+                val image = remember(shown) { shown.asImageBitmap() }
                 Image(
-                    bitmap = shown.asImageBitmap(),
+                    bitmap = image,
                     contentDescription = null,
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .aspectRatio(shown.width.toFloat() / shown.height.toFloat())
-                        .clip(RoundedCornerShape(18.dp))
-                        .pointerInput(Unit) {
-                            detectTapGestures(onPress = {
-                                showOriginal = true
-                                tryAwaitRelease()
-                                showOriginal = false
-                            })
-                        }
+                        .clip(RoundedCornerShape(22.dp))
+                        .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(22.dp))
                 )
-                if (showOriginal) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .padding(top = 10.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(Color.Black.copy(alpha = 0.55f))
-                            .padding(horizontal = 14.dp, vertical = 6.dp)
-                    ) {
-                        Text(tr("ต้นฉบับ", "Original"), color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                    }
-                }
             } else if (loadFailed) {
                 Text(tr("เปิดรูปนี้ไม่ได้", "Could not open this image"), color = cs.error)
             } else {
                 CircularProgressIndicator(color = cs.onBackground)
             }
-        }
-
-        // ---------------------------------------------------------- คำใบ้ + รีเซ็ต
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = tr("แตะค้างที่ภาพเพื่อเทียบกับต้นฉบับ", "Hold the photo to compare with the original"),
-                color = cs.onSurfaceVariant,
-                fontSize = 12.sp,
-                modifier = Modifier.weight(1f)
-            )
-            Text(
-                text = tr("รีเซ็ต", "Reset"),
-                color = if (changed && !saving) cs.onBackground else cs.onSurfaceVariant.copy(alpha = 0.5f),
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .iosClickable(enabled = changed && !saving) { params = BeautyParams() }
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
-            )
         }
 
         // ---------------------------------------------------------- แท็บ (segmented control)
@@ -329,9 +288,10 @@ fun EditorScreen(
         )
         Row(
             modifier = Modifier
+                .padding(top = 10.dp)
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(14.dp))
                 .background(cs.surfaceVariant)
                 .padding(3.dp)
         ) {
@@ -340,8 +300,8 @@ fun EditorScreen(
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .height(34.dp)
-                        .clip(RoundedCornerShape(9.dp))
+                        .height(36.dp)
+                        .clip(RoundedCornerShape(11.dp))
                         .background(if (on) cs.onBackground else Color.Transparent)
                         .iosClickable(pressedScale = 0.97f, role = Role.Tab) { tab = index },
                     contentAlignment = Alignment.Center
@@ -363,18 +323,23 @@ fun EditorScreen(
                 .fillMaxWidth()
                 .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 12.dp)
                 .height(PanelHeight)
-                .clip(RoundedCornerShape(20.dp))
+                .clip(RoundedCornerShape(22.dp))
                 .background(cs.surface)
-                .padding(horizontal = 16.dp, vertical = 10.dp)
         ) {
             Crossfade(targetState = tab, label = "editorTab") { t ->
-                Column(modifier = Modifier.fillMaxSize()) {
+                Column(modifier = Modifier.fillMaxSize().padding(vertical = 12.dp)) {
                     when (t) {
                         0 -> {
-                            PersonCaption(personStatus, lang)
-                            Spacer(modifier = Modifier.height(4.dp))
+                            PanelHeader(personCaption(personStatus, lang), tr("รีเซ็ต", "Reset"), changed && !saving) {
+                                params = BeautyParams()
+                            }
+                            Spacer(modifier = Modifier.height(6.dp))
+                            // แถวฟิลเตอร์เลื่อนได้เต็มขอบการ์ด เห็นปุ่มถัดไปโผล่ครึ่งหนึ่งเป็นสัญญาณว่าเลื่อนต่อได้
                             Row(
-                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(horizontal = 16.dp),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 FILTERS.forEachIndexed { index, preset ->
@@ -386,35 +351,56 @@ fun EditorScreen(
                                     )
                                 }
                             }
-                            Spacer(modifier = Modifier.height(6.dp))
-                            SliderRow(tr("ความแรง", "Strength"), params.filterStrength, 0f..1f, params.filter != 0) {
-                                params = params.copy(filterStrength = it)
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Box(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(36.dp),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                if (params.filter != 0) {
+                                    SliderRow(tr("ความแรง", "Strength"), params.filterStrength, 0f..1f, true) {
+                                        params = params.copy(filterStrength = it)
+                                    }
+                                } else {
+                                    Caption(tr("เลือกฟิลเตอร์เพื่อปรับความแรง", "Pick a filter to adjust its strength"))
+                                }
                             }
                         }
 
                         1 -> {
-                            PersonCaption(personStatus, lang)
-                            SliderRow(tr("สว่าง", "Brightness"), params.brightness, -1f..1f, true) { params = params.copy(brightness = it) }
-                            SliderRow(tr("คอนทราสต์", "Contrast"), params.contrast, -1f..1f, true) { params = params.copy(contrast = it) }
-                            SliderRow(tr("ความสด", "Saturation"), params.saturation, -1f..1f, true) { params = params.copy(saturation = it) }
-                            SliderRow(tr("โทนสี", "Warmth"), params.warmth, -1f..1f, true) { params = params.copy(warmth = it) }
+                            PanelHeader(personCaption(personStatus, lang), tr("รีเซ็ต", "Reset"), changed && !saving) {
+                                params = BeautyParams()
+                            }
+                            Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+                                SliderRow(tr("สว่าง", "Brightness"), params.brightness, -1f..1f, true) { params = params.copy(brightness = it) }
+                                SliderRow(tr("คอนทราสต์", "Contrast"), params.contrast, -1f..1f, true) { params = params.copy(contrast = it) }
+                                SliderRow(tr("ความสด", "Saturation"), params.saturation, -1f..1f, true) { params = params.copy(saturation = it) }
+                                SliderRow(tr("โทนสี", "Warmth"), params.warmth, -1f..1f, true) { params = params.copy(warmth = it) }
+                            }
                         }
 
                         2 -> {
-                            FaceHint(faces, lang)
-                            SliderRow(tr("เรียบเนียน", "Smooth"), params.smooth, 0f..1f, faceReady) { params = params.copy(smooth = it) }
-                            SliderRow(tr("ผิวสว่าง", "Brighten"), params.whiten, 0f..1f, faceReady) { params = params.copy(whiten = it) }
-                            SliderRow(tr("สีผิว", "Skin tone"), params.skinTone, -1f..1f, faceReady) { params = params.copy(skinTone = it) }
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Caption(tr("สีผิว: ซ้าย = ชมพู ขวา = ทองแทน เก็บเนื้อผิวไว้ ไม่เบลอผม คิ้ว ตา ปาก", "Skin tone: left = rosy, right = golden. Skin texture, hair, brows, eyes and lips stay sharp"))
+                            PanelHeader(faceCaption(faces, lang), tr("รีเซ็ต", "Reset"), changed && !saving) {
+                                params = BeautyParams()
+                            }
+                            Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+                                SliderRow(tr("เรียบเนียน", "Smooth"), params.smooth, 0f..1f, faceReady) { params = params.copy(smooth = it) }
+                                SliderRow(tr("ผิวสว่าง", "Brighten"), params.whiten, 0f..1f, faceReady) { params = params.copy(whiten = it) }
+                                SliderRow(tr("สีผิว", "Skin tone"), params.skinTone, -1f..1f, faceReady) { params = params.copy(skinTone = it) }
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Caption(tr("สีผิว: ซ้าย = ชมพู ขวา = ทองแทน เก็บเนื้อผิวไว้ ไม่เบลอผม คิ้ว ตา ปาก", "Skin tone: left = rosy, right = golden. Skin texture, hair, brows, eyes and lips stay sharp"))
+                            }
                         }
 
                         else -> {
-                            FaceHint(faces, lang)
-                            SliderRow(tr("หน้าเรียว", "Slim face"), params.slim, 0f..1f, faceReady) { params = params.copy(slim = it) }
-                            SliderRow(tr("ตาโต", "Bigger eyes"), params.eyes, 0f..1f, faceReady) { params = params.copy(eyes = it) }
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Caption(tr("ปรับเบาๆ จะดูเป็นธรรมชาติที่สุด", "Subtle changes look the most natural"))
+                            PanelHeader(faceCaption(faces, lang), tr("รีเซ็ต", "Reset"), changed && !saving) {
+                                params = BeautyParams()
+                            }
+                            Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+                                SliderRow(tr("หน้าเรียว", "Slim face"), params.slim, 0f..1f, faceReady) { params = params.copy(slim = it) }
+                                SliderRow(tr("ตาโต", "Bigger eyes"), params.eyes, 0f..1f, faceReady) { params = params.copy(eyes = it) }
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Caption(tr("ปรับเบาๆ จะดูเป็นธรรมชาติที่สุด", "Subtle changes look the most natural"))
+                            }
                         }
                     }
                 }
@@ -447,15 +433,15 @@ private fun FilterThumb(name: String, thumb: Bitmap?, selected: Boolean, onClick
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
-            .width(72.dp)
+            .width(68.dp)
             .iosClickable(pressedScale = 0.95f, role = Role.RadioButton, onClick = onClick)
     ) {
         Box(
             modifier = Modifier
-                .size(72.dp)
-                .border(2.dp, if (selected) cs.onBackground else Color.Transparent, RoundedCornerShape(16.dp))
+                .size(68.dp)
+                .border(2.dp, if (selected) cs.onBackground else Color.Transparent, RoundedCornerShape(17.dp))
                 .padding(3.dp)
-                .clip(RoundedCornerShape(13.dp))
+                .clip(RoundedCornerShape(14.dp))
                 .background(cs.surfaceVariant)
         ) {
             if (thumb != null) {
@@ -480,36 +466,44 @@ private fun FilterThumb(name: String, thumb: Bitmap?, selected: Boolean, onClick
     }
 }
 
-@Composable
-private fun PersonCaption(status: Int, lang: String) {
-    val text = when (status) {
-        0 -> if (lang == "th") "กำลังหาตัวคน..." else "Looking for the person..."
-        2 -> if (lang == "th") "ไม่พบตัวคน ปรับทั้งภาพ" else "No person found: adjusting the whole photo"
-        else -> if (lang == "th") "ปรับเฉพาะตัวคน พื้นหลังไม่ถูกแตะ" else "Applied to the person only; the background is untouched"
-    }
-    Text(
-        text = text,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        fontSize = 12.sp,
-        maxLines = 1,
-        modifier = Modifier.height(24.dp)
-    )
+private fun personCaption(status: Int, lang: String): String = when (status) {
+    0 -> if (lang == "th") "กำลังหาตัวคน..." else "Looking for the person..."
+    2 -> if (lang == "th") "ไม่พบตัวคน ปรับทั้งภาพ" else "No person found: adjusting the whole photo"
+    else -> if (lang == "th") "ปรับเฉพาะตัวคน พื้นหลังไม่ถูกแตะ" else "Applied to the person only"
 }
 
+private fun faceCaption(faces: List<FaceGeo>?, lang: String): String = when {
+    faces == null -> if (lang == "th") "กำลังหาใบหน้า..." else "Looking for faces..."
+    faces.isEmpty() -> if (lang == "th") "ไม่พบใบหน้าในรูปนี้" else "No face found in this photo"
+    else -> if (lang == "th") "พบใบหน้า ${faces.size} คน" else "Found ${faces.size} face(s)"
+}
+
+/** แถบหัวของแผง: ข้อความสถานะทางซ้าย ปุ่มรีเซ็ตทางขวา */
 @Composable
-private fun FaceHint(faces: List<FaceGeo>?, lang: String) {
+private fun PanelHeader(caption: String, resetLabel: String, canReset: Boolean, onReset: () -> Unit) {
     val cs = MaterialTheme.colorScheme
-    val text = when {
-        faces == null -> if (lang == "th") "กำลังหาใบหน้า..." else "Looking for faces..."
-        faces.isEmpty() -> if (lang == "th") "ไม่พบใบหน้าในรูปนี้ ใช้ได้เฉพาะรูปที่เห็นหน้าชัด" else "No face found in this photo"
-        else -> if (lang == "th") "พบใบหน้า ${faces.size} คน" else "Found ${faces.size} face(s)"
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(28.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = caption,
+            color = cs.onSurfaceVariant,
+            fontSize = 12.sp,
+            maxLines = 1,
+            modifier = Modifier.weight(1f)
+        )
+        Text(
+            text = resetLabel,
+            color = if (canReset) cs.onBackground else cs.onSurfaceVariant.copy(alpha = 0.4f),
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .iosClickable(enabled = canReset) { onReset() }
+                .padding(horizontal = 8.dp, vertical = 4.dp)
+        )
     }
-    Text(
-        text = text,
-        color = cs.onSurfaceVariant,
-        fontSize = 13.sp,
-        modifier = Modifier.height(28.dp).padding(top = 4.dp)
-    )
 }
 
 @Composable

@@ -20,7 +20,7 @@ MaruAi enlarges images 4x without any cloud service: your pictures never leave t
 - **Inference engine:** runs on the **Vulkan GPU** and is built together with the app in CI (the GPU kernels are compiled to SPIR-V). The app requires Vulkan; devices without it are not supported.
 - **Device setup:** the first time you press *Upscale*, the app tests the GPU and measures each model to pick its tile size (one time only, it runs again once after an update that changes the method). The photo editor works without it.
 - **Home screen:** the app opens on a home page with a big logo and two actions, *Upscale 4x* and *Edit photo*.
-- **Photo editor:** pro-style filters (tone curves, vibrance that protects skin tones, split toning), colour adjustments, natural skin smoothing that keeps pore texture, skin brightness and tone, a smooth jawline slimmer and subtle bigger eyes, all on-device. Faces and the person are found with ML Kit (models bundled in the app, no Internet needed); filters and colour changes only touch the person, never the background. The preview updates in real time while you drag a slider. Press and hold the preview to compare with the original.
+- **Photo editor:** pro-style filters (tone curves, vibrance that protects skin tones, split toning), colour adjustments, natural skin smoothing that keeps pore texture, skin brightness and tone, a smooth jawline slimmer and subtle bigger eyes, all on-device. Faces and the person are found with ML Kit (models bundled in the app, no Internet needed); filters and colour changes only touch the person, never the background. The preview updates in real time while you drag a slider.
 - **Saving:** always PNG (lossless).
 
 ## Building
