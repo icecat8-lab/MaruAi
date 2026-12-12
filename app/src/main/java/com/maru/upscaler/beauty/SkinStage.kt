@@ -10,6 +10,7 @@ import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /**
  * ผิวเรียบเนียน + ผิวสว่างขึ้น
@@ -30,6 +31,8 @@ internal class SkinStage(private val src: Bitmap, private val faces: List<FaceGe
     private var mw = 0
     private var mh = 0
     private var weight = FloatArray(0)
+    private var lumFactor = FloatArray(0)    // 1 = สว่างพอๆ กับผิว, 0 = มืดมากเหมือนผม (ไม่ให้ดึงมาแทนที่ผิว)
+    private var slimWeight = FloatArray(0)   // 1 = ผิวหน้า (ขยับตามได้), 0 = ผม/มือนอกหน้า/พื้นหลัง (ต้องอยู่กับที่)
     private var sr = FloatArray(0)
     private var sg = FloatArray(0)
     private var sb = FloatArray(0)
@@ -108,8 +111,10 @@ internal class SkinStage(private val src: Bitmap, private val faces: List<FaceGe
         // ---- ความใกล้เคียงสีผิว (Cb/Cr) เทียบกับค่าเฉลี่ยของคนในรูป ----
         val cbArr = FloatArray(mw * mh)
         val crArr = FloatArray(mw * mh)
+        val yArr = FloatArray(mw * mh)
         var sumCb = 0.0
         var sumCr = 0.0
+        var sumY = 0.0
         var count = 0
         for (i in px.indices) {
             val c = px[i]
@@ -118,26 +123,41 @@ internal class SkinStage(private val src: Bitmap, private val faces: List<FaceGe
             val b = (c and 0xFF).toFloat()
             val cb = 128f - 0.168736f * r - 0.331264f * g + 0.5f * b
             val cr = 128f + 0.5f * r - 0.418688f * g - 0.081312f * b
+            val lum = 0.299f * r + 0.587f * g + 0.114f * b
             cbArr[i] = cb
             crArr[i] = cr
+            yArr[i] = lum
             if (mask[i] > 0.9f) {
                 sumCb += cb
                 sumCr += cr
+                sumY += lum
                 count++
             }
         }
         weight = FloatArray(mw * mh)
+        slimWeight = FloatArray(mw * mh)
+        lumFactor = FloatArray(mw * mh)
         if (count >= 20) {
             val meanCb = (sumCb / count).toFloat()
             val meanCr = (sumCr / count).toFloat()
+            val meanY = (sumY / count).toFloat().coerceAtLeast(30f)
             val inv = 1f / (2f * SKIN_SIGMA * SKIN_SIGMA)
             for (i in weight.indices) {
                 val dcb = cbArr[i] - meanCb
                 val dcr = crArr[i] - meanCr
-                weight[i] = mask[i] * exp(-(dcb * dcb + dcr * dcr) * inv)
+                val colorW = exp(-(dcb * dcb + dcr * dcr) * inv)
+                weight[i] = mask[i] * colorW
+                // ทำหน้าเรียว: ต้องอยู่ในกรอบหน้า + สีเป็นผิว + ไม่มืดเหมือนผม เส้นผมและของที่ไม่ใช่ผิวจึงไม่ขยับตาม
+                val lumF = smooth01(0.35f, 0.6f, yArr[i] / meanY)
+                lumFactor[i] = lumF
+                slimWeight[i] = smooth01(0.2f, 0.6f, mask[i]) * sqrt(colorW) * lumF
             }
         } else {
-            for (i in weight.indices) weight[i] = mask[i]
+            for (i in weight.indices) {
+                weight[i] = mask[i]
+                lumFactor[i] = 1f
+                slimWeight[i] = smooth01(0.2f, 0.6f, mask[i])
+            }
         }
 
         // ---- เกลี่ยผิวที่ภาพย่อ ----
@@ -159,6 +179,23 @@ internal class SkinStage(private val src: Bitmap, private val faces: List<FaceGe
         orG = gg
         orB = bb
         ready = true
+    }
+
+    /** น้ำหนักผิวหน้าสำหรับทำหน้าเรียว ที่พิกัดสัดส่วน (nx, ny) ของภาพ: 1 = ขยับตามได้, 0 = ต้องอยู่กับที่ (ผม มือ พื้นหลัง) */
+    fun slimWeightAt(nx: Float, ny: Float): Float {
+        if (!ready) prepare()
+        return sample(slimWeight, nx * mw - 0.5f, ny * mh - 0.5f)
+    }
+
+    /** ความสว่างเทียบกับผิว ที่พิกัดสัดส่วน (nx, ny): ใช้เช็กว่าจุดต้นทางที่จะดึงมาเป็นผมสีเข้มหรือไม่ */
+    fun lumFactorAt(nx: Float, ny: Float): Float {
+        if (!ready) prepare()
+        return sample(lumFactor, nx * mw - 0.5f, ny * mh - 0.5f)
+    }
+
+    private fun smooth01(a: Float, b: Float, x: Float): Float {
+        val t = ((x - a) / (b - a)).coerceIn(0f, 1f)
+        return t * t * (3f - 2f * t)
     }
 
     /**

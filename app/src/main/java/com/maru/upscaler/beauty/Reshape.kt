@@ -16,14 +16,14 @@ internal object Reshape {
     private const val EYE_RADIUS = 1.5f       // รัศมีขยายตา เทียบกับความกว้างตา
     private const val EYE_STRENGTH = 0.30f    // ระดับขยายตาสูงสุด (ไม่ให้เกินจนดูปลอม)
 
-    fun apply(px: IntArray, w: Int, h: Int, faces: List<FaceGeo>, slim: Float, eyes: Float) {
+    fun apply(px: IntArray, w: Int, h: Int, faces: List<FaceGeo>, slim: Float, eyes: Float, skin: SkinStage? = null) {
         if (slim <= 0f && eyes <= 0f) return
         for (face in faces) {
             if (eyes > 0f) {
                 enlargeEye(px, w, h, face.leftEye, eyes)
                 enlargeEye(px, w, h, face.rightEye, eyes)
             }
-            if (slim > 0f) slimFace(px, w, h, face.oval, slim)
+            if (slim > 0f) slimFace(px, w, h, face.oval, slim, skin)
         }
     }
 
@@ -47,7 +47,7 @@ internal object Reshape {
         magnify(px, w, h, cx, cy, radius, amount * EYE_STRENGTH)
     }
 
-    private fun slimFace(px: IntArray, w: Int, h: Int, oval: List<PointF>, amount: Float) {
+    private fun slimFace(px: IntArray, w: Int, h: Int, oval: List<PointF>, amount: Float, skin: SkinStage?) {
         if (oval.size < 8) return
         val hull = convexHull(oval.map { PointF(it.x * w, it.y * h) })
         if (hull.size < 6) return
@@ -92,9 +92,16 @@ internal object Reshape {
             for (x in x0..x1) {
                 val dx = x - axis
                 val u = abs(dx) / half
-                val g = if (u <= 1f) smoothstep(0.55f, 1f, u) else 1f - smoothstep(1f, 1.35f, u)
+                // นอกขอบหน้าลดลงเร็ว (ไม่ลากผม/มือ/พื้นหลังข้างหน้า) และคูณน้ำหนักผิวของพิกเซลนั้น:
+                // เฉพาะผิวหน้าเท่านั้นที่ขยับ ส่วนผมที่ทับหน้าหรือพาดข้างแก้มอยู่กับที่
+                val g = if (u <= 1f) smoothstep(0.55f, 1f, u) else 1f - smoothstep(1f, 1.12f, u)
                 if (g <= 0f) continue
-                val shift = maxShift * v * g * (if (dx >= 0f) 1f else -1f)
+                val skinW = if (skin != null) skin.slimWeightAt((x + 0.5f) / w, (y + 0.5f) / h) else 1f
+                if (skinW <= 0.02f) continue
+                val s0 = maxShift * v * g * skinW * (if (dx >= 0f) 1f else -1f)
+                // ถ้าจุดต้นทางที่จะดึงมาเป็นผมสีเข้ม ไม่ดึงมา (ไม่ให้ผมเลื้อยทับหน้า) ถ้าเป็นพื้นหลังสว่างดึงตามปกติ
+                val srcLum = if (skin != null) skin.lumFactorAt((x + s0 + 0.5f) / w, (y + 0.5f) / h) else 1f
+                val shift = s0 * srcLum
                 px[y * w + x] = bilinear(region, rw, rh, x + shift - x0, (y - y0).toFloat())
             }
         }

@@ -73,16 +73,15 @@ class BeautyRenderer(
         ) return cached
 
         val px = basePx.copyOf()
-        if (needSkin) {
-            var stage = skin
-            if (stage == null) {
-                stage = SkinStage(base, faces)
-                stage.prepare()
-                skin = stage
-            }
-            stage.apply(px, w, h, p.smooth, p.whiten, p.skinTone)
+        // หน้ากากผิวใช้ทั้งตอนเกลี่ยผิวและตอนทำหน้าเรียว (ให้ผมกับมือไม่ขยับตาม)
+        var stage = skin
+        if (stage == null && (needSkin || p.slim > 0f)) {
+            stage = SkinStage(base, faces)
+            stage.prepare()
+            skin = stage
         }
-        if (needShape) Reshape.apply(px, w, h, faces, p.slim, p.eyes)
+        if (needSkin && stage != null) stage.apply(px, w, h, p.smooth, p.whiten, p.skinTone)
+        if (needShape) Reshape.apply(px, w, h, faces, p.slim, p.eyes, stage)
 
         geoPx = px
         geoSmooth = p.smooth
