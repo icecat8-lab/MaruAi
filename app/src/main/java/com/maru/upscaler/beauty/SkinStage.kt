@@ -22,7 +22,6 @@ internal class SkinStage(private val src: Bitmap, private val faces: List<FaceGe
     private companion object {
         const val DS_EDGE = 720f        // ภาพย่อที่ใช้คำนวณ
         const val EPS = 0.006f          // ยิ่งมากยิ่งเรียบ (ขอบที่ชันกว่านี้ยังคงอยู่)
-        const val TEXTURE_KEEP = 0.65f  // เก็บเนื้อผิวละเอียด (รูขุมขน) ไว้กี่ส่วน ทำให้ผิวเนียนแต่ไม่เหมือนพลาสติก
         const val MAX_SMOOTH = 0.85f    // เรียบเนียนสูงสุดที่ slider = 100
         const val SKIN_SIGMA = 16f      // ความกว้างของช่วงสีที่ถือว่าเป็นสีผิว (หน่วย Cb/Cr)
     }
@@ -36,6 +35,14 @@ internal class SkinStage(private val src: Bitmap, private val faces: List<FaceGe
     private var sr = FloatArray(0)
     private var sg = FloatArray(0)
     private var sb = FloatArray(0)
+
+    // เกลี่ยแบบแรงกว่า (รัศมีกว้าง ค่า eps สูง) ใช้ลบสิว ฝ้า จุดด่างดำ คำนวณเมื่อมีการใช้ครั้งแรก
+    private var s2r = FloatArray(0)
+    private var s2g = FloatArray(0)
+    private var s2b = FloatArray(0)
+    private var blemishReady = false
+    private var guideRadius = 2
+    private var skinMeanY = 128f
 
     // ภาพย่อต้นฉบับ (ก่อนเกลี่ยผิว) ใช้แยกเนื้อผิวละเอียดที่หายไปตอนย่อภาพ
     private var orR = FloatArray(0)
@@ -141,6 +148,7 @@ internal class SkinStage(private val src: Bitmap, private val faces: List<FaceGe
             val meanCb = (sumCb / count).toFloat()
             val meanCr = (sumCr / count).toFloat()
             val meanY = (sumY / count).toFloat().coerceAtLeast(30f)
+            skinMeanY = meanY
             val inv = 1f / (2f * SKIN_SIGMA * SKIN_SIGMA)
             for (i in weight.indices) {
                 val dcb = cbArr[i] - meanCb
@@ -172,6 +180,7 @@ internal class SkinStage(private val src: Bitmap, private val faces: List<FaceGe
             bb[i] = (c and 0xFF) / 255f
         }
         val radius = max(2, (faceW * 0.02f).toInt())
+        guideRadius = radius
         sr = BoxFilter.guided(rr, mw, mh, radius, EPS)
         sg = BoxFilter.guided(gg, mw, mh, radius, EPS)
         sb = BoxFilter.guided(bb, mw, mh, radius, EPS)
@@ -179,6 +188,21 @@ internal class SkinStage(private val src: Bitmap, private val faces: List<FaceGe
         orG = gg
         orB = bb
         ready = true
+    }
+
+    private fun ensureBlemish() {
+        if (blemishReady) return
+        val r2 = max(3, (guideRadius * 2.2f).toInt())
+        s2r = BoxFilter.guided(orR, mw, mh, r2, 0.02f)
+        s2g = BoxFilter.guided(orG, mw, mh, r2, 0.02f)
+        s2b = BoxFilter.guided(orB, mw, mh, r2, 0.02f)
+        blemishReady = true
+    }
+
+    /** น้ำหนักผิวหน้า (กรอบหน้า x สีผิว ไม่รวมตา คิ้ว ปาก) ที่พิกัดสัดส่วน (nx, ny) */
+    fun skinWeightAt(nx: Float, ny: Float): Float {
+        if (!ready) prepare()
+        return sample(weight, nx * mw - 0.5f, ny * mh - 0.5f)
     }
 
     /** น้ำหนักผิวหน้าสำหรับทำหน้าเรียว ที่พิกัดสัดส่วน (nx, ny) ของภาพ: 1 = ขยับตามได้, 0 = ต้องอยู่กับที่ (ผม มือ พื้นหลัง) */
@@ -204,9 +228,15 @@ internal class SkinStage(private val src: Bitmap, private val faces: List<FaceGe
      * - whiten: ยกความสว่างโดยคงเฉดสี ไม่ให้ผิวซีดเทา
      * - tone: สีผิว ชมพู(-) .. ทองแทน(+)
      */
-    fun apply(px: IntArray, w: Int, h: Int, smooth: Float, whiten: Float, tone: Float) {
+    fun apply(
+        px: IntArray, w: Int, h: Int,
+        smooth: Float, whiten: Float, tone: Float,
+        blemish: Float, texture: Float, fill: Float
+    ) {
         if (!ready) prepare()
-        if (smooth <= 0f && whiten <= 0f && tone == 0f) return
+        if (smooth <= 0f && whiten <= 0f && tone == 0f && blemish <= 0f && fill <= 0f) return
+        if (blemish > 0f) ensureBlemish()
+        val keep = 0.25f + 0.70f * texture.coerceIn(0f, 1f)   // เก็บเนื้อผิวละเอียดไว้กี่ส่วน
         val x0 = floor(nx0 * w).toInt().coerceIn(0, w - 1)
         val x1 = floor(nx1 * w).toInt().coerceIn(0, w - 1)
         val y0 = floor(ny0 * h).toInt().coerceIn(0, h - 1)
@@ -227,15 +257,35 @@ internal class SkinStage(private val src: Bitmap, private val faces: List<FaceGe
                 var r = ((c shr 16) and 0xFF).toFloat()
                 var g = ((c shr 8) and 0xFF).toFloat()
                 var b = (c and 0xFF).toFloat()
-                if (sm > 0f) {
-                    val a = sm * wgt
+                if (sm > 0f || blemish > 0f) {
+                    val a = (sm + blemish * 0.6f).coerceAtMost(0.95f) * wgt
+                    val texR = r - sample(orR, fx, fy) * 255f
+                    val texG = g - sample(orG, fx, fy) * 255f
+                    val texB = b - sample(orB, fx, fy) * 255f
                     // เป้าหมาย = ผิวที่เกลี่ยแล้ว + เนื้อผิวละเอียด (ต่างจากภาพย่อ) บางส่วน
-                    val tr = sample(sr, fx, fy) * 255f + TEXTURE_KEEP * (r - sample(orR, fx, fy) * 255f)
-                    val tg = sample(sg, fx, fy) * 255f + TEXTURE_KEEP * (g - sample(orG, fx, fy) * 255f)
-                    val tb = sample(sb, fx, fy) * 255f + TEXTURE_KEEP * (b - sample(orB, fx, fy) * 255f)
+                    var tr = sample(sr, fx, fy) * 255f + keep * texR
+                    var tg = sample(sg, fx, fy) * 255f + keep * texG
+                    var tb = sample(sb, fx, fy) * 255f + keep * texB
+                    if (blemish > 0f) {
+                        // ลบสิว/ฝ้า: ผสมกับผิวที่เกลี่ยแรงกว่า (รอยเล็กๆ หายไป เนื้อผิวเก็บครึ่งเดียว)
+                        val br = sample(s2r, fx, fy) * 255f + keep * 0.5f * texR
+                        val bg = sample(s2g, fx, fy) * 255f + keep * 0.5f * texG
+                        val bb = sample(s2b, fx, fy) * 255f + keep * 0.5f * texB
+                        tr += blemish * (br - tr)
+                        tg += blemish * (bg - tg)
+                        tb += blemish * (bb - tb)
+                    }
                     r += a * (tr - r)
                     g += a * (tg - g)
                     b += a * (tb - b)
+                }
+                if (fill > 0f) {
+                    // เติมเงา/รอยบุ๋มบนใบหน้า: ยกส่วนที่มืดกว่าค่าเฉลี่ยผิวขึ้น ให้หน้าอิ่มและเรียบเสมอกัน
+                    val l0 = 0.299f * r + 0.587f * g + 0.114f * b
+                    val lift = fill * wgt * 0.55f * max(0f, skinMeanY - l0)
+                    r += lift
+                    g += lift
+                    b += lift
                 }
                 if (wk > 0f) {
                     val k = wk * wgt

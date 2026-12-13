@@ -106,7 +106,7 @@ fun MaruLogo(size: Dp, modifier: Modifier = Modifier) {
     }
 }
 
-/** หน้าหลักตอนเปิดแอป: โลโก้ใหญ่ และสองปุ่มใหญ่ (อัปสเกลภาพ / แต่งรูป) */
+/** หน้าหลักตอนเปิดแอป: โลโก้ใหญ่ ชื่อแอป และสองปุ่มใหญ่ (อัปสเกลภาพ / แต่งรูป) */
 @Composable
 fun HomeContent(lang: String, onUpscale: () -> Unit, onEdit: () -> Unit) {
     val cs = MaterialTheme.colorScheme
@@ -136,6 +136,13 @@ fun HomeContent(lang: String, onUpscale: () -> Unit, onEdit: () -> Unit) {
             }
         ) {
             MaruLogo(size = 200.dp)
+            Spacer(modifier = Modifier.height(28.dp))
+            Text(
+                text = "Maru AI",
+                color = cs.onBackground,
+                fontSize = 38.sp,
+                fontWeight = FontWeight.Bold
+            )
         }
 
         Spacer(modifier = Modifier.weight(1.1f))

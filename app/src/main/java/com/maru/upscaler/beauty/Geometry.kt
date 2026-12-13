@@ -50,3 +50,25 @@ internal fun hullPath(points: List<PointF>, w: Int, h: Int, grow: Float): Path {
     path.close()
     return path
 }
+
+/** เหมือน hullPath แต่จุดเป็นพิกเซลอยู่แล้ว */
+internal fun hullPathPx(points: List<PointF>, grow: Float): Path {
+    val hull = convexHull(points)
+    val path = Path()
+    if (hull.size < 3) return path
+    var cx = 0f
+    var cy = 0f
+    for (p in hull) {
+        cx += p.x
+        cy += p.y
+    }
+    cx /= hull.size
+    cy /= hull.size
+    for ((i, p) in hull.withIndex()) {
+        val x = cx + (p.x - cx) * grow
+        val y = cy + (p.y - cy) * grow
+        if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+    }
+    path.close()
+    return path
+}

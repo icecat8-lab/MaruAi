@@ -8,92 +8,79 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * ปรับรูปทรงใบหน้า: หน้าเรียว (ดันขอบกรามเข้าหาแกนกลางใบหน้า) และตาโต (ขยายรอบตา)
- * ทั้งหมดเป็นการบิดภาพเฉพาะที่ ใช้เฉพาะบริเวณรอบจุดนั้น ไม่แตะส่วนอื่นของภาพ
+ * ปรับรูปทรงใบหน้า ทั้งหมดเป็นการบิดภาพเฉพาะที่ ใช้เฉพาะบริเวณรอบจุดนั้น ไม่แตะส่วนอื่นของภาพ
+ * - หน้าเรียว/คางเรียว: บีบแนวกรามเข้าหาแกนกลางต่อเนื่อง (เฉพาะผิวหน้าขยับ ผมกับมือนอกหน้าอยู่กับที่)
+ * - ตาโต, ริมฝีปาก, แก้ม/หน้าผากอิ่ม: ขยาย/ย่อรอบจุดแบบไล่ระดับ
+ * - จมูก: บีบด้านข้างเข้าหาสันจมูก
  */
 internal object Reshape {
     private const val SLIM_MAX_SHIFT = 0.07f // ระยะที่ขอบกรามถูกดึงเข้า (ต่อข้าง) เทียบความกว้างหน้า ที่ slim = 1
+    private const val CHIN_MAX_SHIFT = 0.06f
     private const val EYE_RADIUS = 1.5f       // รัศมีขยายตา เทียบกับความกว้างตา
     private const val EYE_STRENGTH = 0.30f    // ระดับขยายตาสูงสุด (ไม่ให้เกินจนดูปลอม)
 
-    fun apply(px: IntArray, w: Int, h: Int, faces: List<FaceGeo>, slim: Float, eyes: Float, skin: SkinStage? = null) {
-        if (slim <= 0f && eyes <= 0f) return
+    fun apply(px: IntArray, w: Int, h: Int, faces: List<FaceGeo>, p: BeautyParams, skin: SkinStage?) {
+        val any = p.slim > 0f || p.vChin > 0f || p.eyes > 0f || p.nose > 0f || p.lips != 0f ||
+            p.plumpCheek > 0f || p.plumpForehead > 0f
+        if (!any) return
         for (face in faces) {
-            if (eyes > 0f) {
-                enlargeEye(px, w, h, face.leftEye, eyes)
-                enlargeEye(px, w, h, face.rightEye, eyes)
+            val m = FaceMetrics(face, w, h)
+            if (!m.valid || m.faceW < 20f || m.faceH < 20f) continue
+            if (p.eyes > 0f) for (e in m.eyes) magnify(px, w, h, e.cx, e.cy, e.width * EYE_RADIUS, p.eyes * EYE_STRENGTH)
+            if (p.plumpCheek > 0f) for (c in m.cheeks) magnify(px, w, h, c.x, c.y, m.faceW * 0.27f, p.plumpCheek * 0.20f)
+            if (p.plumpForehead > 0f) magnify(px, w, h, m.axisX, m.minY + m.faceH * 0.20f, m.faceW * 0.36f, p.plumpForehead * 0.18f)
+            if (p.lips != 0f && m.hasMouth) magnify(px, w, h, m.mouthCx, m.mouthCy, m.mouthW * 0.75f, p.lips * 0.25f)
+            if (p.nose > 0f && m.hasNose) {
+                squeezeX(px, w, h, m.noseCx, (m.noseTopY + m.noseBottomY) / 2f, m.noseW * 1.3f, m.faceH * 0.11f, p.nose * 0.22f)
             }
-            if (slim > 0f) slimFace(px, w, h, face.oval, slim, skin)
+            if (p.slim > 0f) {
+                squeezeJaw(px, w, h, m, p.slim, SLIM_MAX_SHIFT, skin) { t ->
+                    smoothstep(0f, 0.45f, t) * (1f - smoothstep(0.8f, 1.05f, t))
+                }
+            }
+            if (p.vChin > 0f) {
+                squeezeJaw(px, w, h, m, p.vChin, CHIN_MAX_SHIFT, skin) { t ->
+                    smoothstep(0.55f, 0.85f, t) * (1f - smoothstep(0.98f, 1.1f, t))
+                }
+            }
         }
     }
 
-    private fun enlargeEye(px: IntArray, w: Int, h: Int, pts: List<PointF>, amount: Float) {
-        if (pts.size < 3) return
-        var sx = 0f
-        var sy = 0f
-        var minX = Float.MAX_VALUE
-        var maxX = -Float.MAX_VALUE
-        for (p in pts) {
-            val x = p.x * w
-            sx += x
-            sy += p.y * h
-            if (x < minX) minX = x
-            if (x > maxX) maxX = x
-        }
-        val cx = sx / pts.size
-        val cy = sy / pts.size
-        val radius = (maxX - minX) * EYE_RADIUS
-        if (radius < 4f) return
-        magnify(px, w, h, cx, cy, radius, amount * EYE_STRENGTH)
-    }
-
-    private fun slimFace(px: IntArray, w: Int, h: Int, oval: List<PointF>, amount: Float, skin: SkinStage?) {
-        if (oval.size < 8) return
-        val hull = convexHull(oval.map { PointF(it.x * w, it.y * h) })
+    /**
+     * บีบเข้าหาแกนกลางใบหน้าแบบต่อเนื่องทั้งแนวกราม (ไม่ใช่ดันทีละจุด) จึงไม่เป็นก้อนหรือเป็นคลื่น:
+     * แต่ละแถวหาขอบซ้าย-ขวาของใบหน้า แกนกลางของแถวนั้นคือจุดกึ่งกลาง (รองรับใบหน้าเอียง)
+     * ยิ่งใกล้ขอบหน้าเนื้อภาพยิ่งถูกดึงเข้า ส่วนนอกขอบหน้าลดลงเร็วจนเป็น 0 ไม่ให้ภาพฉีก
+     * เฉพาะผิวหน้าเท่านั้นที่ขยับ (น้ำหนักผิวต่อพิกเซล) ผมที่ทับหน้าหรือพาดข้างแก้มและของที่ไม่ใช่ผิวอยู่กับที่
+     */
+    private fun squeezeJaw(
+        px: IntArray, w: Int, h: Int, m: FaceMetrics,
+        amount: Float, maxFrac: Float, skin: SkinStage?, profile: (Float) -> Float
+    ) {
+        val hull = convexHull(m.oval)
         if (hull.size < 6) return
-        var minX = Float.MAX_VALUE
-        var maxX = -Float.MAX_VALUE
-        var minY = Float.MAX_VALUE
-        var maxY = -Float.MAX_VALUE
-        for (p in hull) {
-            if (p.x < minX) minX = p.x
-            if (p.x > maxX) maxX = p.x
-            if (p.y < minY) minY = p.y
-            if (p.y > maxY) maxY = p.y
-        }
-        val faceW = maxX - minX
-        val faceH = maxY - minY
-        if (faceW < 20f || faceH < 20f) return
-        val midY = minY + faceH * 0.45f              // ระดับจมูก/ปาก: เริ่มเรียวจากตรงนี้ลงไป
-        val maxShift = faceW * SLIM_MAX_SHIFT * amount
-
-        val x0 = max(0, floor(minX - faceW * 0.45f).toInt())
-        val x1 = min(w - 1, ceil(maxX + faceW * 0.45f).toInt())
+        val midY = m.minY + m.faceH * 0.45f
+        val maxShift = m.faceW * maxFrac * amount
+        val x0 = max(0, floor(m.minX - m.faceW * 0.45f).toInt())
+        val x1 = min(w - 1, ceil(m.maxX + m.faceW * 0.45f).toInt())
         val y0 = max(0, floor(midY).toInt())
-        val y1 = min(h - 1, ceil(maxY).toInt())
+        val y1 = min(h - 1, ceil(m.maxY).toInt())
         val rw = x1 - x0 + 1
         val rh = y1 - y0 + 1
         if (rw < 2 || rh < 2) return
         val region = copyRegion(px, w, x0, y0, rw, rh)
         val ext = FloatArray(2)
 
-        // บีบเข้าหาแกนกลางใบหน้าแบบต่อเนื่องทั้งแนวกราม (ไม่ใช่ดันทีละจุด) จึงไม่เป็นก้อนหรือเป็นคลื่น:
-        // แต่ละแถวหาขอบซ้าย-ขวาของใบหน้า แกนกลางของแถวนั้นคือจุดกึ่งกลาง (รองรับใบหน้าเอียง)
-        // ยิ่งใกล้ขอบหน้าเนื้อภาพยิ่งถูกดึงเข้า ส่วนนอกขอบหน้าค่อยๆ ลดจนเป็น 0 ไม่ให้ภาพฉีก
         for (y in y0..y1) {
             if (!rowExtent(hull, y + 0.5f, ext)) continue
             val axis = (ext[0] + ext[1]) / 2f
             val half = (ext[1] - ext[0]) / 2f
             if (half < 4f) continue
-            val t = (y - midY) / (maxY - midY)
-            // มากสุดช่วงมุมกราม แล้วลดลงจนหายที่ปลายคาง
-            val v = smoothstep(0f, 0.45f, t) * (1f - smoothstep(0.8f, 1.05f, t))
+            val t = (y - midY) / (m.maxY - midY)
+            val v = profile(t)
             if (v <= 0f) continue
             for (x in x0..x1) {
                 val dx = x - axis
                 val u = abs(dx) / half
-                // นอกขอบหน้าลดลงเร็ว (ไม่ลากผม/มือ/พื้นหลังข้างหน้า) และคูณน้ำหนักผิวของพิกเซลนั้น:
-                // เฉพาะผิวหน้าเท่านั้นที่ขยับ ส่วนผมที่ทับหน้าหรือพาดข้างแก้มอยู่กับที่
                 val g = if (u <= 1f) smoothstep(0.55f, 1f, u) else 1f - smoothstep(1f, 1.12f, u)
                 if (g <= 0f) continue
                 val skinW = if (skin != null) skin.slimWeightAt((x + 0.5f) / w, (y + 0.5f) / h) else 1f
@@ -102,7 +89,7 @@ internal object Reshape {
                 // ถ้าจุดต้นทางที่จะดึงมาเป็นผมสีเข้ม ไม่ดึงมา (ไม่ให้ผมเลื้อยทับหน้า) ถ้าเป็นพื้นหลังสว่างดึงตามปกติ
                 val srcLum = if (skin != null) skin.lumFactorAt((x + s0 + 0.5f) / w, (y + 0.5f) / h) else 1f
                 val shift = s0 * srcLum
-                px[y * w + x] = bilinear(region, rw, rh, x + shift - x0, (y - y0).toFloat())
+                px[y * w + x] = Px.bilinear(region, rw, rh, x + shift - x0, (y - y0).toFloat())
             }
         }
     }
@@ -130,13 +117,11 @@ internal object Reshape {
         return true
     }
 
-    private fun smoothstep(a: Float, b: Float, x: Float): Float {
-        val t = ((x - a) / (b - a)).coerceIn(0f, 1f)
-        return t * t * (3f - 2f * t)
-    }
+    private fun smoothstep(a: Float, b: Float, x: Float): Float = Px.smoothstep(a, b, x)
 
-    /** ขยายรอบจุด (cx, cy) รัศมี r: ตรงกลางขยายมากที่สุด ลดลงจนเป็น 0 ที่ขอบวง */
+    /** ขยาย (amount > 0) หรือย่อ (amount < 0) รอบจุด (cx, cy) รัศมี r: ตรงกลางมากที่สุด ลดลงจนเป็น 0 ที่ขอบวง */
     private fun magnify(px: IntArray, w: Int, h: Int, cx: Float, cy: Float, r: Float, amount: Float) {
+        if (r < 4f || amount == 0f) return
         val x0 = max(0, floor(cx - r).toInt())
         val x1 = min(w - 1, ceil(cx + r).toInt())
         val y0 = max(0, floor(cy - r).toInt())
@@ -154,7 +139,31 @@ internal object Reshape {
                 if (d2 >= r2) continue
                 val t = 1f - d2 / r2
                 val scale = 1f - amount * t * t
-                px[y * w + x] = bilinear(region, rw, rh, cx + dx * scale - x0, cy + dy * scale - y0)
+                px[y * w + x] = Px.bilinear(region, rw, rh, cx + dx * scale - x0, cy + dy * scale - y0)
+            }
+        }
+    }
+
+    /** บีบแนวนอนเข้าหาจุดกึ่งกลางภายในวงรี (rx, ry): ใช้ทำจมูกเล็กลง */
+    private fun squeezeX(px: IntArray, w: Int, h: Int, cx: Float, cy: Float, rx: Float, ry: Float, amount: Float) {
+        if (rx < 4f || ry < 4f || amount <= 0f) return
+        val x0 = max(0, floor(cx - rx).toInt())
+        val x1 = min(w - 1, ceil(cx + rx).toInt())
+        val y0 = max(0, floor(cy - ry).toInt())
+        val y1 = min(h - 1, ceil(cy + ry).toInt())
+        val rw = x1 - x0 + 1
+        val rh = y1 - y0 + 1
+        if (rw < 2 || rh < 2) return
+        val region = copyRegion(px, w, x0, y0, rw, rh)
+        for (y in y0..y1) {
+            for (x in x0..x1) {
+                val nx = (x - cx) / rx
+                val ny = (y - cy) / ry
+                val d2 = nx * nx + ny * ny
+                if (d2 >= 1f) continue
+                val t = 1f - d2
+                val scale = 1f + amount * t * t
+                px[y * w + x] = Px.bilinear(region, rw, rh, cx + (x - cx) * scale - x0, (y - y0).toFloat())
             }
         }
     }
@@ -163,35 +172,5 @@ internal object Reshape {
         val region = IntArray(rw * rh)
         for (yy in 0 until rh) System.arraycopy(px, (y0 + yy) * w + x0, region, yy * rw, rw)
         return region
-    }
-
-    private fun bilinear(src: IntArray, w: Int, h: Int, fx: Float, fy: Float): Int {
-        val x0 = floor(fx).toInt()
-        val y0 = floor(fy).toInt()
-        val tx = fx - x0
-        val ty = fy - y0
-        val xa = x0.coerceIn(0, w - 1)
-        val xb = (x0 + 1).coerceIn(0, w - 1)
-        val ya = y0.coerceIn(0, h - 1)
-        val yb = (y0 + 1).coerceIn(0, h - 1)
-        val c00 = src[ya * w + xa]
-        val c10 = src[ya * w + xb]
-        val c01 = src[yb * w + xa]
-        val c11 = src[yb * w + xb]
-        var out = 0xFF shl 24
-        var shift = 16
-        while (shift >= 0) {
-            val v00 = ((c00 shr shift) and 0xFF).toFloat()
-            val v10 = ((c10 shr shift) and 0xFF).toFloat()
-            val v01 = ((c01 shr shift) and 0xFF).toFloat()
-            val v11 = ((c11 shr shift) and 0xFF).toFloat()
-            val top = v00 * (1f - tx) + v10 * tx
-            val bottom = v01 * (1f - tx) + v11 * tx
-            val v = top * (1f - ty) + bottom * ty
-            val iv = if (v <= 0f) 0 else if (v >= 255f) 255 else (v + 0.5f).toInt()
-            out = out or (iv shl shift)
-            shift -= 8
-        }
-        return out
     }
 }

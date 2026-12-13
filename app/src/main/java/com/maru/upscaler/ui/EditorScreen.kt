@@ -13,6 +13,7 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -44,8 +45,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -68,6 +69,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.maru.upscaler.beauty.BeautyParams
 import com.maru.upscaler.beauty.BeautyRenderer
+import com.maru.upscaler.beauty.BrushStroke
 import com.maru.upscaler.beauty.ColorOps
 import com.maru.upscaler.beauty.FILTERS
 import com.maru.upscaler.beauty.FaceFinder
@@ -75,19 +77,22 @@ import com.maru.upscaler.beauty.FaceGeo
 import com.maru.upscaler.beauty.ImageLoader
 import com.maru.upscaler.beauty.PersonFinder
 import com.maru.upscaler.beauty.PersonMask
+import com.maru.upscaler.beauty.RETOUCH_MODES
+import com.maru.upscaler.beauty.brushPoint
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.hypot
 
 private const val PREVIEW_EDGE = 1280   // เล็กพอให้วาดใหม่ทันทีที่ลากสไลเดอร์
 private const val THUMB_SIZE = 128
-private val PanelHeight = 200.dp
+private val PanelHeight = 216.dp
 
 /**
- * หน้าแต่งรูป (สไตล์ iOS): ฟิลเตอร์ ปรับสี ผิวเรียบเนียน/สว่าง หน้าเรียว ตาโต
- * พรีวิวทำที่ภาพไม่เกิน 1600 px ให้ลื่น ตอนบันทึกจะประมวลผลซ้ำที่ความละเอียดเต็มของรูปต้นฉบับ
- * แตะค้างที่ภาพเพื่อดูภาพต้นฉบับเทียบ
+ * หน้าแต่งรูป (สไตล์ iOS): ฟิลเตอร์ ปรับสี และรีทัช 13 โหมด (ปรับแต่ง สัดส่วน AI ทำผม เมคอัพ ใบหน้าอิ่มเอิบ ดวงตา
+ * คอนทัวร์ โทนสีผิว รายละเอียดผิว เสริมไฟ รีทัชอัตโนมัติ แปรงรีทัช)
+ * พรีวิวทำที่ภาพไม่เกิน 1280 px ให้ลื่น ตอนบันทึกจะประมวลผลซ้ำที่ความละเอียดเต็มของรูปต้นฉบับ
  */
 @Composable
 fun EditorScreen(
@@ -111,7 +116,11 @@ fun EditorScreen(
     var thumbs by remember { mutableStateOf<List<Bitmap>>(emptyList()) }
     var params by remember { mutableStateOf(BeautyParams()) }
     var preview by remember { mutableStateOf<Bitmap?>(null) }
-    var tab by remember { mutableStateOf(0) }
+    var tab by remember { mutableStateOf(0) }            // 0 ฟิลเตอร์, 1 ปรับสี, 2 รีทัช
+    var mode by remember { mutableStateOf<Int?>(null) }  // โหมดรีทัชที่เปิดอยู่ (null = หน้าเลือกโหมด)
+    var makeupTab by remember { mutableStateOf("lip") }
+    var brushKind by remember { mutableStateOf(0) }
+    var brushSize by remember { mutableStateOf(0.035f) }
     var saving by remember { mutableStateOf(false) }
 
     // โหลดรูป -> แสดงทันที -> ภาพตัวอย่างฟิลเตอร์ -> หาใบหน้า -> หาตัวคน
@@ -131,7 +140,7 @@ fun EditorScreen(
         } catch (e: Exception) {
             Toast.makeText(
                 context,
-                tr("ตรวจจับใบหน้าไม่สำเร็จ ฟีเจอร์ผิวและใบหน้าใช้ไม่ได้", "Face detection failed; skin and face tools are unavailable"),
+                tr("ตรวจจับใบหน้าไม่สำเร็จ โหมดที่ต้องใช้ใบหน้าจะใช้ไม่ได้", "Face detection failed; face tools are unavailable"),
                 Toast.LENGTH_LONG
             ).show()
             emptyList()
@@ -153,7 +162,6 @@ fun EditorScreen(
     }
 
     // พรีวิวเรียลไทม์: ตัววาดตัวเดียววนทำงานกับค่าล่าสุดเสมอ (conflate) ทุกครั้งที่วาดเสร็จจะแสดงทันที
-    // ระหว่างลากสไลเดอร์จึงเห็นภาพเปลี่ยนตามนิ้วตลอด ไม่ต้องรอให้ปล่อยนิ้ว
     LaunchedEffect(renderer) {
         val r = renderer ?: return@LaunchedEffect
         snapshotFlow { params }.conflate().collect { p ->
@@ -200,18 +208,25 @@ fun EditorScreen(
         else doSave()
     }
 
-    BackHandler(onBack = onBack)
+    // ย้อนกลับ: ถ้าเปิดโหมดรีทัชอยู่ ให้กลับไปหน้าเลือกโหมดก่อน
+    BackHandler {
+        if (tab == 2 && mode != null) mode = null else onBack()
+    }
 
     val faceReady = !faces.isNullOrEmpty()
+    val personReady = person != null
     val changed = params != BeautyParams()
     val canSave = !saving && working != null
+    val drawing = tab == 2 && mode == 12
+
+    fun update(f: (BeautyParams) -> BeautyParams) {
+        params = f(params)
+    }
 
     Column(modifier = Modifier.fillMaxSize().background(cs.background)) {
 
         // ---------------------------------------------------------- แถบบน
-        Box(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
-        ) {
+        Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterStart)
@@ -255,7 +270,7 @@ fun EditorScreen(
             }
         }
 
-        // ---------------------------------------------------------- พรีวิว
+        // ---------------------------------------------------------- พรีวิว (โหมดแปรงรีทัช: ปาดหรือแตะที่ภาพได้)
         Box(
             modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
             contentAlignment = Alignment.Center
@@ -271,6 +286,38 @@ fun EditorScreen(
                         .aspectRatio(shown.width.toFloat() / shown.height.toFloat())
                         .clip(RoundedCornerShape(22.dp))
                         .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(22.dp))
+                        .pointerInput(drawing, brushKind, brushSize) {
+                            if (drawing) {
+                                detectTapGestures { off ->
+                                    val pt = brushPoint(off.x / size.width, off.y / size.height)
+                                    params = params.copy(strokes = params.strokes + BrushStroke(brushKind, brushSize, listOf(pt)))
+                                }
+                            }
+                        }
+                        .pointerInput(drawing, brushKind, brushSize) {
+                            if (drawing) {
+                                detectDragGestures(
+                                    onDragStart = { off ->
+                                        val pt = brushPoint(off.x / size.width, off.y / size.height)
+                                        params = params.copy(strokes = params.strokes + BrushStroke(brushKind, brushSize, listOf(pt)))
+                                    },
+                                    onDrag = { change, _ ->
+                                        change.consume()
+                                        val pt = brushPoint(change.position.x / size.width, change.position.y / size.height)
+                                        val strokes = params.strokes
+                                        if (strokes.isNotEmpty()) {
+                                            val last = strokes.last()
+                                            val prev = last.points.last()
+                                            if (hypot(pt.x - prev.x, pt.y - prev.y) > 0.004f) {
+                                                params = params.copy(
+                                                    strokes = strokes.dropLast(1) + BrushStroke(last.kind, last.radius, last.points + pt)
+                                                )
+                                            }
+                                        }
+                                    }
+                                )
+                            }
+                        }
                 )
             } else if (loadFailed) {
                 Text(tr("เปิดรูปนี้ไม่ได้", "Could not open this image"), color = cs.error)
@@ -279,43 +326,17 @@ fun EditorScreen(
             }
         }
 
-        // ---------------------------------------------------------- แท็บ (segmented control)
-        val tabs = listOf(
-            tr("ฟิลเตอร์", "Filters"),
-            tr("ปรับสี", "Adjust"),
-            tr("ผิว", "Skin"),
-            tr("ใบหน้า", "Face")
+        // ---------------------------------------------------------- แท็บหลัก
+        IosSegmented(
+            options = listOf(
+                "0" to tr("ฟิลเตอร์", "Filters"),
+                "1" to tr("ปรับสี", "Adjust"),
+                "2" to tr("รีทัช", "Retouch")
+            ),
+            selectedKey = tab.toString(),
+            onSelect = { tab = it.toInt() },
+            modifier = Modifier.padding(top = 10.dp).fillMaxWidth().padding(horizontal = 16.dp)
         )
-        Row(
-            modifier = Modifier
-                .padding(top = 10.dp)
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(cs.surfaceVariant)
-                .padding(3.dp)
-        ) {
-            tabs.forEachIndexed { index, label ->
-                val on = index == tab
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(36.dp)
-                        .clip(RoundedCornerShape(11.dp))
-                        .background(if (on) cs.onBackground else Color.Transparent)
-                        .iosClickable(pressedScale = 0.97f, role = Role.Tab) { tab = index },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = label,
-                        color = if (on) cs.background else cs.onSurfaceVariant,
-                        fontSize = 14.sp,
-                        fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
-                        maxLines = 1
-                    )
-                }
-            }
-        }
 
         // ---------------------------------------------------------- แผงควบคุม
         Box(
@@ -327,7 +348,7 @@ fun EditorScreen(
                 .background(cs.surface)
         ) {
             Crossfade(targetState = tab, label = "editorTab") { t ->
-                Column(modifier = Modifier.fillMaxSize().padding(vertical = 12.dp)) {
+                Column(modifier = Modifier.fillMaxSize().padding(top = 10.dp, bottom = 4.dp)) {
                     when (t) {
                         0 -> {
                             PanelHeader(personCaption(personStatus, lang), tr("รีเซ็ต", "Reset"), changed && !saving) {
@@ -347,7 +368,7 @@ fun EditorScreen(
                                         name = if (lang == "th") preset.nameTh else preset.nameEn,
                                         thumb = thumbs.getOrNull(index),
                                         selected = index == params.filter,
-                                        onClick = { params = params.copy(filter = index) }
+                                        onClick = { update { it.copy(filter = index) } }
                                     )
                                 }
                             }
@@ -357,8 +378,8 @@ fun EditorScreen(
                                 contentAlignment = Alignment.CenterStart
                             ) {
                                 if (params.filter != 0) {
-                                    SliderRow(tr("ความแรง", "Strength"), params.filterStrength, 0f..1f, true) {
-                                        params = params.copy(filterStrength = it)
+                                    SliderRow(tr("ความแรง", "Strength"), params.filterStrength, 0f..1f, true) { v ->
+                                        update { it.copy(filterStrength = v) }
                                     }
                                 } else {
                                     Caption(tr("เลือกฟิลเตอร์เพื่อปรับความแรง", "Pick a filter to adjust its strength"))
@@ -371,35 +392,58 @@ fun EditorScreen(
                                 params = BeautyParams()
                             }
                             Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-                                SliderRow(tr("สว่าง", "Brightness"), params.brightness, -1f..1f, true) { params = params.copy(brightness = it) }
-                                SliderRow(tr("คอนทราสต์", "Contrast"), params.contrast, -1f..1f, true) { params = params.copy(contrast = it) }
-                                SliderRow(tr("ความสด", "Saturation"), params.saturation, -1f..1f, true) { params = params.copy(saturation = it) }
-                                SliderRow(tr("โทนสี", "Warmth"), params.warmth, -1f..1f, true) { params = params.copy(warmth = it) }
-                            }
-                        }
-
-                        2 -> {
-                            PanelHeader(faceCaption(faces, lang), tr("รีเซ็ต", "Reset"), changed && !saving) {
-                                params = BeautyParams()
-                            }
-                            Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-                                SliderRow(tr("เรียบเนียน", "Smooth"), params.smooth, 0f..1f, faceReady) { params = params.copy(smooth = it) }
-                                SliderRow(tr("ผิวสว่าง", "Brighten"), params.whiten, 0f..1f, faceReady) { params = params.copy(whiten = it) }
-                                SliderRow(tr("สีผิว", "Skin tone"), params.skinTone, -1f..1f, faceReady) { params = params.copy(skinTone = it) }
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Caption(tr("สีผิว: ซ้าย = ชมพู ขวา = ทองแทน เก็บเนื้อผิวไว้ ไม่เบลอผม คิ้ว ตา ปาก", "Skin tone: left = rosy, right = golden. Skin texture, hair, brows, eyes and lips stay sharp"))
+                                SliderRow(tr("สว่าง", "Brightness"), params.brightness, -1f..1f, true) { v -> update { it.copy(brightness = v) } }
+                                SliderRow(tr("คอนทราสต์", "Contrast"), params.contrast, -1f..1f, true) { v -> update { it.copy(contrast = v) } }
+                                SliderRow(tr("ความสด", "Saturation"), params.saturation, -1f..1f, true) { v -> update { it.copy(saturation = v) } }
+                                SliderRow(tr("โทนสี", "Warmth"), params.warmth, -1f..1f, true) { v -> update { it.copy(warmth = v) } }
                             }
                         }
 
                         else -> {
-                            PanelHeader(faceCaption(faces, lang), tr("รีเซ็ต", "Reset"), changed && !saving) {
-                                params = BeautyParams()
-                            }
-                            Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-                                SliderRow(tr("หน้าเรียว", "Slim face"), params.slim, 0f..1f, faceReady) { params = params.copy(slim = it) }
-                                SliderRow(tr("ตาโต", "Bigger eyes"), params.eyes, 0f..1f, faceReady) { params = params.copy(eyes = it) }
+                            val m = mode
+                            if (m == null) {
+                                PanelHeader(tr("เลือกโหมดรีทัช", "Choose a retouch mode"), tr("รีเซ็ต", "Reset"), changed && !saving) {
+                                    params = BeautyParams()
+                                }
                                 Spacer(modifier = Modifier.height(8.dp))
-                                Caption(tr("ปรับเบาๆ จะดูเป็นธรรมชาติที่สุด", "Subtle changes look the most natural"))
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState())
+                                        .padding(horizontal = 12.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    RETOUCH_MODES.forEach { rm ->
+                                        ModeButton(
+                                            mode = rm.id,
+                                            label = if (lang == "th") rm.nameTh else rm.nameEn,
+                                            onClick = { mode = rm.id }
+                                        )
+                                    }
+                                }
+                            } else {
+                                ModeHeader(
+                                    title = modeName(m, lang),
+                                    resetLabel = tr("รีเซ็ต", "Reset"),
+                                    canReset = changed && !saving,
+                                    onBack = { mode = null },
+                                    onReset = { params = BeautyParams() }
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                ModePanel(
+                                    mode = m,
+                                    lang = lang,
+                                    params = params,
+                                    update = { f -> update(f) },
+                                    faceReady = faceReady,
+                                    personReady = personReady,
+                                    makeupTab = makeupTab,
+                                    onMakeupTab = { makeupTab = it },
+                                    brushKind = brushKind,
+                                    onBrushKind = { brushKind = it },
+                                    brushSize = brushSize,
+                                    onBrushSize = { brushSize = it }
+                                )
                             }
                         }
                     }
@@ -472,15 +516,9 @@ private fun personCaption(status: Int, lang: String): String = when (status) {
     else -> if (lang == "th") "ปรับเฉพาะตัวคน พื้นหลังไม่ถูกแตะ" else "Applied to the person only"
 }
 
-private fun faceCaption(faces: List<FaceGeo>?, lang: String): String = when {
-    faces == null -> if (lang == "th") "กำลังหาใบหน้า..." else "Looking for faces..."
-    faces.isEmpty() -> if (lang == "th") "ไม่พบใบหน้าในรูปนี้" else "No face found in this photo"
-    else -> if (lang == "th") "พบใบหน้า ${faces.size} คน" else "Found ${faces.size} face(s)"
-}
-
 /** แถบหัวของแผง: ข้อความสถานะทางซ้าย ปุ่มรีเซ็ตทางขวา */
 @Composable
-private fun PanelHeader(caption: String, resetLabel: String, canReset: Boolean, onReset: () -> Unit) {
+internal fun PanelHeader(caption: String, resetLabel: String, canReset: Boolean, onReset: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(28.dp),
@@ -507,12 +545,12 @@ private fun PanelHeader(caption: String, resetLabel: String, canReset: Boolean, 
 }
 
 @Composable
-private fun Caption(text: String) {
+internal fun Caption(text: String) {
     Text(text = text, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
 }
 
 @Composable
-private fun SliderRow(
+internal fun SliderRow(
     label: String,
     value: Float,
     range: ClosedFloatingPointRange<Float>,
@@ -520,7 +558,8 @@ private fun SliderRow(
     onChange: (Float) -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
-    val v = (value * 100f).toInt()
+    val v = ((value - range.start) / (range.endInclusive - range.start) * 100f).toInt()
+    val shown = if (range.start < 0f) ((value / range.endInclusive) * 100f).toInt() else v
     Row(
         modifier = Modifier.fillMaxWidth().height(36.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -540,7 +579,7 @@ private fun SliderRow(
             modifier = Modifier.weight(1f)
         )
         Text(
-            text = if (range.start < 0f && v > 0) "+$v" else "$v",
+            text = if (range.start < 0f && shown > 0) "+$shown" else "$shown",
             color = cs.onSurfaceVariant,
             fontSize = 13.sp,
             textAlign = TextAlign.End,

@@ -22,7 +22,13 @@ class FaceGeo(
     val rightEye: List<PointF>,
     val leftBrow: List<PointF>,
     val rightBrow: List<PointF>,
-    val mouth: List<PointF>
+    val mouth: List<PointF>,
+    val lipsOuter: List<PointF> = emptyList(),
+    val lipsInner: List<PointF> = emptyList(),
+    val cheekL: PointF? = null,
+    val cheekR: PointF? = null,
+    val noseBridge: List<PointF> = emptyList(),
+    val noseBottom: List<PointF> = emptyList()
 )
 
 /** หาใบหน้าด้วย ML Kit (ฝังโมเดลมากับแอป ทำงานในเครื่อง ไม่ใช้อินเทอร์เน็ต) */
@@ -69,7 +75,13 @@ object FaceFinder {
                     mouth = norm(
                         contour(f, FaceContour.UPPER_LIP_TOP) + contour(f, FaceContour.UPPER_LIP_BOTTOM) +
                             contour(f, FaceContour.LOWER_LIP_TOP) + contour(f, FaceContour.LOWER_LIP_BOTTOM), w, h
-                    )
+                    ),
+                    lipsOuter = norm(contour(f, FaceContour.UPPER_LIP_TOP) + contour(f, FaceContour.LOWER_LIP_BOTTOM), w, h),
+                    lipsInner = norm(contour(f, FaceContour.UPPER_LIP_BOTTOM) + contour(f, FaceContour.LOWER_LIP_TOP), w, h),
+                    cheekL = cheekPoint(f, FaceContour.LEFT_CHEEK, FaceLandmark.LEFT_CHEEK, w, h),
+                    cheekR = cheekPoint(f, FaceContour.RIGHT_CHEEK, FaceLandmark.RIGHT_CHEEK, w, h),
+                    noseBridge = norm(contour(f, FaceContour.NOSE_BRIDGE), w, h),
+                    noseBottom = norm(contour(f, FaceContour.NOSE_BOTTOM), w, h)
                 )
             } else {
                 // ML Kit ให้ contour เฉพาะใบหน้าที่เด่นที่สุด ใบหน้าอื่นใช้รูปทรงโดยประมาณจากกรอบและจุดตา/ปาก
@@ -82,6 +94,12 @@ object FaceFinder {
 
     private fun contour(face: Face, type: Int): List<PointF> =
         face.getContour(type)?.points ?: emptyList()
+
+    private fun cheekPoint(face: Face, contourType: Int, landmarkType: Int, w: Int, h: Int): PointF? {
+        val c = face.getContour(contourType)?.points?.firstOrNull()
+        val p = c ?: face.getLandmark(landmarkType)?.position ?: return null
+        return PointF(p.x / w, p.y / h)
+    }
 
     private fun norm(points: List<PointF>, w: Int, h: Int): List<PointF> =
         points.map { PointF(it.x / w, it.y / h) }
@@ -117,13 +135,23 @@ object FaceFinder {
             mouth.add(PointF(mb.x / w, mb.y / h))
             mouth.add(PointF(((ml.x + mr.x) / 2f) / w, topY / h))
         }
+        val noseBase = f.getLandmark(FaceLandmark.NOSE_BASE)?.position
         return FaceGeo(
             oval = oval,
             leftEye = eye(FaceLandmark.LEFT_EYE),
             rightEye = eye(FaceLandmark.RIGHT_EYE),
             leftBrow = emptyList(),
             rightBrow = emptyList(),
-            mouth = mouth
+            mouth = mouth,
+            lipsOuter = mouth,
+            cheekL = cheekPoint(f, FaceContour.LEFT_CHEEK, FaceLandmark.LEFT_CHEEK, w, h),
+            cheekR = cheekPoint(f, FaceContour.RIGHT_CHEEK, FaceLandmark.RIGHT_CHEEK, w, h),
+            noseBottom = if (noseBase != null) {
+                listOf(
+                    PointF((noseBase.x - bw * 0.07f) / w, noseBase.y / h),
+                    PointF((noseBase.x + bw * 0.07f) / w, noseBase.y / h)
+                )
+            } else emptyList()
         )
     }
 }
