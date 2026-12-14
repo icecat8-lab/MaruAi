@@ -306,6 +306,7 @@ class MainActivity : ComponentActivity() {
             var currentLang by remember { mutableStateOf(savedLang) }
             var modelMode by remember { mutableStateOf(savedModel) }
             var editUri by remember { mutableStateOf<Uri?>(null) }
+            var editTool by remember { mutableStateOf(13) }
             var calibrating by remember { mutableStateOf(false) }
             var startAtHome by remember { mutableStateOf(true) }
 
@@ -336,6 +337,7 @@ class MainActivity : ComponentActivity() {
                         EditorScreen(
                             uri = editUri!!,
                             lang = currentLang,
+                            initialTool = editTool,
                             onBack = { editUri = null },
                             onSave = { bitmap -> saveToGallery(bitmap, "MaruEdit") },
                             onSaved = { editUri = null }
@@ -383,8 +385,9 @@ class MainActivity : ComponentActivity() {
                         onUpscale = { uri, lang, onProgress -> runPipeline(uri, lang, onProgress) },
                         onCancel = { cancelAllRuns() },
                         onSave = { bitmap -> saveToGallery(bitmap) },
-                        onOpenEditor = { uri ->
+                        onOpenEditor = { uri, tool ->
                             startAtHome = true
+                            editTool = tool
                             editUri = uri
                         }
                     )
@@ -843,7 +846,7 @@ fun MainScreen(
     onUpscale: suspend (Uri, String, (Int, String) -> Unit) -> PipelineResult,
     onCancel: () -> Unit,
     onSave: suspend (Bitmap) -> Boolean,
-    onOpenEditor: (Uri) -> Unit
+    onOpenEditor: (Uri, Int) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1004,8 +1007,9 @@ fun MainScreen(
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) startUpscale(uri)
     }
+    var pendingTool by remember { mutableStateOf(13) }   // เครื่องมือที่ผู้ใช้เลือกจากหน้าหลัก (13 = ฟิลเตอร์)
     val editPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
-        if (uri != null) onOpenEditor(uri)
+        if (uri != null) onOpenEditor(uri, pendingTool)
     }
 
     BackHandler(enabled = showSettings || hasContent || !atHome) {
@@ -1107,7 +1111,10 @@ fun MainScreen(
                         lang = lang,
                         // เข้าเมนูอัปสเกลครั้งแรกต้องปรับแต่งเครื่องก่อน (บังคับ)
                         onUpscale = { if (isCalibrated()) atHome = false else onNeedCalibration() },
-                        onEdit = { editPicker.launch("image/*") }
+                        onTool = { toolId ->
+                            pendingTool = toolId
+                            editPicker.launch("image/*")
+                        }
                     )
                 } else Column(
                     modifier = Modifier

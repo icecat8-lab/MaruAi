@@ -30,7 +30,7 @@ internal object MakeupOps {
         val box = bounds(outer)
         val margin = m.mouthW * 0.15f
         val feather = max(1, (m.mouthW * 0.025f).toInt())
-        val mask = Masks.build(w, h, box[0] - margin, box[1] - margin, box[2] + margin, box[3] + margin, feather, false) { c, paint ->
+        val mask = Masks.build(w, h, box[0] - margin, box[1] - margin, box[2] + margin, box[3] + margin, feather, false, soften = false) { c, paint ->
             paint.color = Color.WHITE
             c.drawPath(hullPathPx(outer, 1.04f), paint)
             if (inner.size >= 3) {
@@ -38,7 +38,7 @@ internal object MakeupOps {
                 c.drawPath(hullPathPx(inner, 0.90f), paint)   // ไม่ทาสีทับฟันและในปาก
             }
         } ?: return
-        tint(px, w, mask, color, strength, 0.80f)
+        tint(px, w, mask, color, strength, 0.70f)
     }
 
     private fun blush(px: IntArray, w: Int, h: Int, m: FaceMetrics, color: Int, strength: Float) {
@@ -47,7 +47,7 @@ internal object MakeupOps {
             val mask = Masks.build(w, h, c.x - r, c.y - r, c.x + r, c.y + r, 0, true) { canvas, paint ->
                 Masks.softEllipse(canvas, paint, c.x, c.y, r, r * 0.75f, 0f)
             } ?: continue
-            tint(px, w, mask, color, strength, 0.50f)
+            tint(px, w, mask, color, strength, 0.40f)
         }
     }
 
@@ -64,7 +64,7 @@ internal object MakeupOps {
             val eyePts = e.pts
             if (eyePts.size >= 3) {
                 val eyeBox = bounds(eyePts)
-                val eyeMask = Masks.build(w, h, eyeBox[0] - 3f, eyeBox[1] - 3f, eyeBox[2] + 3f, eyeBox[3] + 3f, 1, false) { canvas, paint ->
+                val eyeMask = Masks.build(w, h, eyeBox[0] - 3f, eyeBox[1] - 3f, eyeBox[2] + 3f, eyeBox[3] + 3f, 1, false, soften = false) { canvas, paint ->
                     canvas.drawPath(hullPathPx(eyePts, 1.15f), paint)
                 }
                 if (eyeMask != null) {
@@ -84,7 +84,7 @@ internal object MakeupOps {
         for (pts in listOf(m.leftBrow, m.rightBrow)) {
             if (pts.size < 3) continue
             val box = bounds(pts)
-            val mask = Masks.build(w, h, box[0] - 3f, box[1] - 3f, box[2] + 3f, box[3] + 3f, 1, false) { canvas, paint ->
+            val mask = Masks.build(w, h, box[0] - 3f, box[1] - 3f, box[2] + 3f, box[3] + 3f, 1, false, soften = false) { canvas, paint ->
                 canvas.drawPath(hullPathPx(pts, 1.05f), paint)
             } ?: continue
             tint(px, w, mask, 0xFF3A2A22.toInt(), strength, 0.55f)
@@ -121,7 +121,7 @@ internal object MakeupOps {
                 val i = (mask.y0 + yy) * w + (mask.x0 + xx)
                 val c = px[i]
                 val l = Px.luma(c)
-                val f = ((l + 30f) / (cl + 30f)).coerceIn(0.35f, 1.6f)
+                val f = ((l + 30f) / (cl + 30f)).coerceIn(0.4f, 1.25f)
                 val a = if (l > 215f) a0 * 0.4f else a0
                 val r = Px.r(c) + a * (cr * f - Px.r(c))
                 val g = Px.g(c) + a * (cg * f - Px.g(c))

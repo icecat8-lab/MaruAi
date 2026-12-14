@@ -33,6 +33,7 @@ internal object Masks {
         left: Float, top: Float, right: Float, bottom: Float,
         feather: Int,
         lighten: Boolean,
+        soften: Boolean = true,
         draw: (Canvas, Paint) -> Unit
     ): ShapeMask? {
         val x0 = max(0, floor(left).toInt())
@@ -59,6 +60,8 @@ internal object Masks {
         var a = FloatArray(rw * rh)
         for (i in a.indices) a[i] = (px[i] and 0xFF) / 255f
         if (feather > 0) a = BoxFilter.mean(BoxFilter.mean(a, rw, rh, feather), rw, rh, feather)
+        // soften: ทำขอบวงรีเป็นเส้นโค้งนุ่ม (smoothstep) ไม่ให้แรเงาเป็นแท่งแหลมตรงกลาง
+        if (soften) for (i in a.indices) a[i] = a[i] * a[i] * (3f - 2f * a[i])
         return ShapeMask(x0, y0, rw, rh, a)
     }
 

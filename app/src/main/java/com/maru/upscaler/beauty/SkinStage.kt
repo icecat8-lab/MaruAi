@@ -300,10 +300,10 @@ internal class SkinStage(private val src: Bitmap, private val faces: List<FaceGe
                         g *= f
                         b *= f
                         val ny = lum * f
-                        val keep = 1f - 0.4f * k   // ลดความอิ่มสีเล็กน้อยให้ผิวดูใสขึ้น
-                        r = ny + (r - ny) * keep
-                        g = ny + (g - ny) * keep
-                        b = ny + (b - ny) * keep
+                        val desat = 1f - 0.4f * k   // ลดความอิ่มสีเล็กน้อยให้ผิวดูใสขึ้น
+                        r = ny + (r - ny) * desat
+                        g = ny + (g - ny) * desat
+                        b = ny + (b - ny) * desat
                     }
                 }
                 if (tone != 0f) {

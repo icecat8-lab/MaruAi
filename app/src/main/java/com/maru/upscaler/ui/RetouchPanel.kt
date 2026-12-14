@@ -23,12 +23,14 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -415,8 +417,108 @@ internal fun ModePanel(
     }
 }
 
-/** ชื่อโหมดตามภาษา */
+/** ชื่อโหมดรีทัชตามภาษา */
 internal fun modeName(mode: Int, lang: String): String {
     val m = RETOUCH_MODES.firstOrNull { it.id == mode } ?: return ""
     return if (lang == "th") m.nameTh else m.nameEn
+}
+
+/** รหัสเครื่องมือ: 0..12 = โหมดรีทัช, 13 = ฟิลเตอร์, 14 = ปรับสี */
+internal const val TOOL_FILTER = 13
+internal const val TOOL_ADJUST = 14
+
+internal fun toolName(tool: Int, lang: String): String = when (tool) {
+    TOOL_FILTER -> if (lang == "th") "ฟิลเตอร์" else "Filters"
+    TOOL_ADJUST -> if (lang == "th") "ปรับสี" else "Adjust"
+    else -> modeName(tool, lang)
+}
+
+/** เครื่องมือทั้งหมดในหน้าแต่งรูป เรียงตามแถบด้านล่าง */
+internal val EDITOR_TOOLS: List<Int> = listOf(TOOL_FILTER, TOOL_ADJUST) + RETOUCH_MODES.map { it.id }
+
+/** แถวหัวของเครื่องมือ: ชื่อเครื่องมือ สถานะ (พบใบหน้า/ตัวคน) และรีเซ็ต */
+@Composable
+internal fun ToolHeader(title: String, status: String, resetLabel: String, canReset: Boolean, onReset: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(30.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = title,
+            color = cs.onBackground,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1
+        )
+        Text(
+            text = status,
+            color = cs.onSurfaceVariant,
+            fontSize = 12.sp,
+            maxLines = 1,
+            modifier = Modifier.weight(1f).padding(start = 10.dp)
+        )
+        Text(
+            text = resetLabel,
+            color = if (canReset) cs.onBackground else cs.onSurfaceVariant.copy(alpha = 0.4f),
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .iosClickable(enabled = canReset) { onReset() }
+                .padding(horizontal = 8.dp, vertical = 4.dp)
+        )
+    }
+}
+
+/** แถบไอคอนเครื่องมือด้านล่างภาพ สลับเครื่องมือได้ทันทีโดยไม่ต้องกลับหน้าหลัก */
+@Composable
+internal fun ToolStrip(selected: Int, lang: String, onSelect: (Int) -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val scroll = rememberScrollState()
+    val itemPx = with(LocalDensity.current) { 68.dp.toPx() }
+    LaunchedEffect(Unit) {
+        val idx = EDITOR_TOOLS.indexOf(selected)
+        if (idx > 1) scroll.scrollTo(((idx - 1) * itemPx).toInt())
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(scroll)
+            .padding(horizontal = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        EDITOR_TOOLS.forEach { tool ->
+            val on = tool == selected
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .width(64.dp)
+                    .iosClickable(pressedScale = 0.94f, role = Role.Tab) { onSelect(tool) }
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(46.dp)
+                        .clip(CircleShape)
+                        .background(if (on) cs.onBackground else cs.surfaceVariant),
+                    contentAlignment = Alignment.Center
+                ) {
+                    RetouchIcon(
+                        kind = tool,
+                        tint = if (on) cs.background else cs.onBackground,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = toolName(tool, lang),
+                    color = if (on) cs.onBackground else cs.onSurfaceVariant,
+                    fontSize = 11.sp,
+                    fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
+                    maxLines = 1,
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
+    }
 }

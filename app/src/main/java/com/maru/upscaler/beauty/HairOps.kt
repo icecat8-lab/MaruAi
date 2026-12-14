@@ -1,18 +1,16 @@
 package com.maru.upscaler.beauty
 
 import android.graphics.Bitmap
-import android.graphics.Color
-import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
-import kotlin.math.sqrt
 
 /**
  * ทำผม: เปลี่ยนสีผมและเพิ่มความเงางาม
- * หาผมจากสีเฉลี่ยของผมเหนือหน้าผาก + หน้ากากตัวคน + ไม่ใช่สีผิว (ในกรอบหน้าเอาเฉพาะส่วนหน้าม้า)
- * ลงสีโดยคงแสงเงาของเส้นผมเดิม จึงยังเห็นเส้นผมและไฮไลต์
+ * หาผมจาก "พิกเซลที่มืดกว่าผิวมาก" แล้วขยายพื้นที่ออกจากเส้นผมเหนือหน้าผาก (region growing) ให้ได้เฉพาะผมที่ต่อเนื่องกับศีรษะ
+ * ครอบคลุมหน้าม้า เส้นผมที่พาดผ่านใบหน้า และผมยาวลงไหล่ โดยตัดตา คิ้ว ปาก จมูกออกด้วยรูปทรงใบหน้า
+ * ลงสีโดยคงแสงเงาของเส้นผมเดิม จึงยังเห็นเส้นผมและไฮไลต์ ไม่ย้อมทับพื้นหลังหรือเสื้อผ้าที่ไม่ได้ติดกับผม
  */
 internal class HairStage(
     private val src: Bitmap,
@@ -21,8 +19,6 @@ internal class HairStage(
 ) {
     private companion object {
         const val DS_EDGE = 640f
-        const val COLOR_SIGMA = 55f
-        const val SKIN_SIGMA = 18f
     }
 
     private var ready = false
@@ -53,96 +49,116 @@ internal class HairStage(
 
         val m = FaceMetrics(faces[0], mw, mh)
         if (!m.valid || m.faceW < 12f) return
+        val lum = FloatArray(mw * mh)
+        for (i in lum.indices) lum[i] = Px.luma(px[i])
 
-        // สีผิวเฉลี่ย (Cb/Cr) จากแถบแก้ม
-        var sumCb = 0.0
-        var sumCr = 0.0
+        // ความสว่างเฉลี่ยของผิว (แถบแก้ม)
+        var sumL = 0.0
         var cnt = 0
-        val sx0 = (m.axisX - 0.25f * m.faceW).toInt().coerceIn(0, mw - 1)
-        val sx1 = (m.axisX + 0.25f * m.faceW).toInt().coerceIn(0, mw - 1)
-        val sy0 = (m.minY + 0.50f * m.faceH).toInt().coerceIn(0, mh - 1)
-        val sy1 = (m.minY + 0.70f * m.faceH).toInt().coerceIn(0, mh - 1)
-        for (y in sy0..sy1) for (x in sx0..sx1) {
-            val c = px[y * mw + x]
-            sumCb += cb(c)
-            sumCr += cr(c)
+        val cx0 = (m.axisX - 0.25f * m.faceW).toInt().coerceIn(0, mw - 1)
+        val cx1 = (m.axisX + 0.25f * m.faceW).toInt().coerceIn(0, mw - 1)
+        val cy0 = (m.minY + 0.50f * m.faceH).toInt().coerceIn(0, mh - 1)
+        val cy1 = (m.minY + 0.70f * m.faceH).toInt().coerceIn(0, mh - 1)
+        for (y in cy0..cy1) for (x in cx0..cx1) {
+            sumL += lum[y * mw + x]
             cnt++
         }
         if (cnt == 0) return
-        val skinCb = (sumCb / cnt).toFloat()
-        val skinCr = (sumCr / cnt).toFloat()
+        val skinL = (sumL / cnt).toFloat()
 
-        // สีผมเฉลี่ย: แถบเหนือหน้าผาก เอาเฉพาะพิกเซลที่เป็นตัวคนและไม่ใช่สีผิว
-        var hr = 0.0
-        var hg = 0.0
-        var hb = 0.0
-        var hn = 0
+        // แถบเหนือหน้าผาก: ใช้หาระดับความสว่างของผม (เปอร์เซ็นไทล์ที่ 90) และเป็นจุดเริ่มขยายพื้นที่
+        var sa0 = 0
+        var sa1 = 0
+        var sb0 = 0
+        var sb1 = 0
+        val stripVals = ArrayList<Float>()
         for (spread in listOf(0.30f, 0.55f)) {
-            hr = 0.0; hg = 0.0; hb = 0.0; hn = 0
-            val ax0 = (m.axisX - spread * m.faceW).toInt().coerceIn(0, mw - 1)
-            val ax1 = (m.axisX + spread * m.faceW).toInt().coerceIn(0, mw - 1)
-            val ay0 = (m.minY - 0.30f * m.faceH).toInt().coerceIn(0, mh - 1)
-            val ay1 = (m.minY + 0.02f * m.faceH).toInt().coerceIn(0, mh - 1)
-            for (y in ay0..ay1) for (x in ax0..ax1) {
-                val c = px[y * mw + x]
+            stripVals.clear()
+            sa0 = (m.axisX - spread * m.faceW).toInt().coerceIn(0, mw - 1)
+            sa1 = (m.axisX + spread * m.faceW).toInt().coerceIn(0, mw - 1)
+            sb0 = (m.minY - 0.30f * m.faceH).toInt().coerceIn(0, mh - 1)
+            sb1 = (m.minY + 0.02f * m.faceH).toInt().coerceIn(0, mh - 1)
+            for (y in sb0..sb1) for (x in sa0..sa1) {
                 val pm = person?.sample((x + 0.5f) / mw, (y + 0.5f) / mh) ?: 1f
-                if (pm < 0.5f) continue
-                val dcb = cb(c) - skinCb
-                val dcr = cr(c) - skinCr
-                if (dcb * dcb + dcr * dcr < 20f * 20f) continue
-                hr += Px.r(c)
-                hg += Px.g(c)
-                hb += Px.b(c)
-                hn++
+                if (pm >= 0.5f) stripVals.add(lum[y * mw + x])
             }
-            if (hn >= 25) break
+            if (stripVals.size >= 25) break
         }
-        if (hn < 25) return
-        val mr = (hr / hn).toFloat()
-        val mg = (hg / hn).toFloat()
-        val mb = (hb / hn).toFloat()
-        meanL = 0.299f * mr + 0.587f * mg + 0.114f * mb
+        if (stripVals.size < 25) return
+        stripVals.sort()
+        val p90 = stripVals[(stripVals.size * 0.9f).toInt().coerceIn(0, stripVals.size - 1)]
+        val lmax = max(60f, min(p90 + 30f, 0.62f * skinL))
+
+        // รูปทรงที่ไม่ใช่ผม: ตา คิ้ว ปาก จมูก
+        val excl = Masks.build(mw, mh, 0f, 0f, (mw - 1).toFloat(), (mh - 1).toFloat(), 0, false, soften = false) { canvas, paint ->
+            for (e in m.eyes) if (e.pts.size >= 3) canvas.drawPath(hullPathPx(e.pts, 1.5f), paint)
+            for (pts in listOf(m.leftBrow, m.rightBrow)) if (pts.size >= 3) canvas.drawPath(hullPathPx(pts, 1.35f), paint)
+            val lip = if (m.lipsOuter.size >= 3) m.lipsOuter else m.mouthPts
+            if (lip.size >= 3) canvas.drawPath(hullPathPx(lip, 1.5f), paint)
+            if (m.hasNose) canvas.drawCircle(m.noseCx, m.noseBottomY, m.noseW * 0.8f, paint)
+        } ?: return
 
         // บริเวณที่หาผม: รอบศีรษะและยาวลงถึงไหล่
         zx0 = ((m.minX - 0.9f * m.faceW) / mw).coerceIn(0f, 1f)
         zx1 = ((m.maxX + 0.9f * m.faceW) / mw).coerceIn(0f, 1f)
         zy0 = ((m.minY - 0.8f * m.faceH) / mh).coerceIn(0f, 1f)
         zy1 = ((m.maxY + 2.2f * m.faceH) / mh).coerceIn(0f, 1f)
-
-        val ovalMask = Masks.build(mw, mh, 0f, 0f, (mw - 1).toFloat(), (mh - 1).toFloat(), 0, false) { canvas, paint ->
-            canvas.drawPath(hullPathPx(m.oval, 1.0f), paint)
-        } ?: return
-
         val ix0 = (zx0 * mw).toInt()
         val ix1 = (zx1 * mw).toInt().coerceAtMost(mw - 1)
         val iy0 = (zy0 * mh).toInt()
         val iy1 = (zy1 * mh).toInt().coerceAtMost(mh - 1)
-        hairW = FloatArray(mw * mh)
-        var total = 0f
-        val invColor = 1f / (2f * COLOR_SIGMA * COLOR_SIGMA)
-        val invSkin = 1f / (2f * SKIN_SIGMA * SKIN_SIGMA)
+
+        // น้ำหนักว่า "มืดพอจะเป็นผม" (ยังไม่ขยายพื้นที่)
+        val wgt = FloatArray(mw * mh)
         for (y in iy0..iy1) {
             for (x in ix0..ix1) {
-                val pm = if (person != null) Px.smoothstep(0.35f, 0.65f, person.sample((x + 0.5f) / mw, (y + 0.5f) / mh)) else 1f
-                if (pm <= 0.01f) continue
-                val c = px[y * mw + x]
-                val dr = Px.r(c) - mr
-                val dg = Px.g(c) - mg
-                val db = Px.b(c) - mb
-                val colorSim = exp(-(dr * dr + dg * dg + db * db) * invColor)
-                val dcb = cb(c) - skinCb
-                val dcr = cr(c) - skinCr
-                val notSkin = 1f - exp(-(dcb * dcb + dcr * dcr) * invSkin)
-                val inside = ovalMask.at(x, y)
-                // ในกรอบหน้าเอาเฉพาะส่วนหน้าม้า (ราว 22% บนสุดของใบหน้า) ไม่แตะคิ้ว ตา ปาก
-                val bangs = 1f - Px.smoothstep(m.minY + 0.16f * m.faceH, m.minY + 0.26f * m.faceH, y.toFloat())
-                val wgt = pm * colorSim * notSkin * (inside * bangs + (1f - inside))
-                hairW[y * mw + x] = wgt
-                total += wgt
+                val i = y * mw + x
+                var c = 1f - Px.smoothstep(lmax - 15f, lmax + 20f, lum[i])
+                if (c <= 0.01f) continue
+                if (person != null) {
+                    c *= 0.25f + 0.75f * Px.smoothstep(0.15f, 0.5f, person.sample((x + 0.5f) / mw, (y + 0.5f) / mh))
+                }
+                c *= 1f - excl.at(x, y)
+                wgt[i] = c
+            }
+        }
+
+        // ขยายพื้นที่ออกจากเส้นผมเหนือหน้าผาก (เดิน 4 ทิศผ่านพิกเซลที่มืดต่อเนื่องกัน)
+        val grown = BooleanArray(mw * mh)
+        val queue = IntArray(mw * mh)
+        var head = 0
+        var tail = 0
+        for (y in sb0..sb1) for (x in sa0..sa1) {
+            val i = y * mw + x
+            if (wgt[i] > 0.5f && !grown[i]) {
+                grown[i] = true
+                queue[tail++] = i
+            }
+        }
+        if (tail < 10) return
+        while (head < tail) {
+            val i = queue[head++]
+            val x = i % mw
+            val y = i / mw
+            if (x > ix0 && !grown[i - 1] && wgt[i - 1] > 0.3f) { grown[i - 1] = true; queue[tail++] = i - 1 }
+            if (x < ix1 && !grown[i + 1] && wgt[i + 1] > 0.3f) { grown[i + 1] = true; queue[tail++] = i + 1 }
+            if (y > iy0 && !grown[i - mw] && wgt[i - mw] > 0.3f) { grown[i - mw] = true; queue[tail++] = i - mw }
+            if (y < iy1 && !grown[i + mw] && wgt[i + mw] > 0.3f) { grown[i + mw] = true; queue[tail++] = i + mw }
+        }
+
+        var total = 0f
+        var weightedL = 0.0
+        hairW = FloatArray(mw * mh)
+        for (i in hairW.indices) {
+            if (grown[i]) {
+                hairW[i] = wgt[i]
+                total += wgt[i]
+                weightedL += wgt[i] * lum[i]
             }
         }
         if (total < 80f) return
-        hairW = BoxFilter.mean(hairW, mw, mh, 2)
+        meanL = (weightedL / total).toFloat()
+        hairW = BoxFilter.mean(BoxFilter.mean(hairW, mw, mh, 1), mw, mh, 1)
         found = true
     }
 
@@ -213,7 +229,4 @@ internal class HairStage(
         val bottom = hairW[yb * mw + xa] * (1f - tx) + hairW[yb * mw + xb] * tx
         return top * (1f - ty) + bottom * ty
     }
-
-    private fun cb(c: Int): Float = 128f - 0.168736f * Px.r(c) - 0.331264f * Px.g(c) + 0.5f * Px.b(c)
-    private fun cr(c: Int): Float = 128f + 0.5f * Px.r(c) - 0.418688f * Px.g(c) - 0.081312f * Px.b(c)
 }

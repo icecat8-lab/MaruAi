@@ -98,6 +98,7 @@ private val PanelHeight = 216.dp
 fun EditorScreen(
     uri: Uri,
     lang: String,
+    initialTool: Int,
     onBack: () -> Unit,
     onSave: suspend (Bitmap) -> Boolean,
     onSaved: () -> Unit
@@ -116,8 +117,7 @@ fun EditorScreen(
     var thumbs by remember { mutableStateOf<List<Bitmap>>(emptyList()) }
     var params by remember { mutableStateOf(BeautyParams()) }
     var preview by remember { mutableStateOf<Bitmap?>(null) }
-    var tab by remember { mutableStateOf(0) }            // 0 ฟิลเตอร์, 1 ปรับสี, 2 รีทัช
-    var mode by remember { mutableStateOf<Int?>(null) }  // โหมดรีทัชที่เปิดอยู่ (null = หน้าเลือกโหมด)
+    var tool by remember { mutableStateOf(initialTool) }   // เครื่องมือที่เปิดอยู่ (ดู EDITOR_TOOLS)
     var makeupTab by remember { mutableStateOf("lip") }
     var brushKind by remember { mutableStateOf(0) }
     var brushSize by remember { mutableStateOf(0.035f) }
@@ -208,16 +208,13 @@ fun EditorScreen(
         else doSave()
     }
 
-    // ย้อนกลับ: ถ้าเปิดโหมดรีทัชอยู่ ให้กลับไปหน้าเลือกโหมดก่อน
-    BackHandler {
-        if (tab == 2 && mode != null) mode = null else onBack()
-    }
+    BackHandler(onBack = onBack)
 
     val faceReady = !faces.isNullOrEmpty()
     val personReady = person != null
     val changed = params != BeautyParams()
     val canSave = !saving && working != null
-    val drawing = tab == 2 && mode == 12
+    val drawing = tool == 12   // โหมดแปรงรีทัช: ปาดหรือแตะที่ภาพได้
 
     fun update(f: (BeautyParams) -> BeautyParams) {
         params = f(params)
@@ -326,17 +323,10 @@ fun EditorScreen(
             }
         }
 
-        // ---------------------------------------------------------- แท็บหลัก
-        IosSegmented(
-            options = listOf(
-                "0" to tr("ฟิลเตอร์", "Filters"),
-                "1" to tr("ปรับสี", "Adjust"),
-                "2" to tr("รีทัช", "Retouch")
-            ),
-            selectedKey = tab.toString(),
-            onSelect = { tab = it.toInt() },
-            modifier = Modifier.padding(top = 10.dp).fillMaxWidth().padding(horizontal = 16.dp)
-        )
+        // ---------------------------------------------------------- แถบเครื่องมือ
+        Box(modifier = Modifier.padding(top = 10.dp)) {
+            ToolStrip(selected = tool, lang = lang, onSelect = { tool = it })
+        }
 
         // ---------------------------------------------------------- แผงควบคุม
         Box(
@@ -347,10 +337,10 @@ fun EditorScreen(
                 .clip(RoundedCornerShape(22.dp))
                 .background(cs.surface)
         ) {
-            Crossfade(targetState = tab, label = "editorTab") { t ->
+            Crossfade(targetState = tool, label = "editorTool") { t ->
                 Column(modifier = Modifier.fillMaxSize().padding(top = 10.dp, bottom = 4.dp)) {
                     when (t) {
-                        0 -> {
+                        TOOL_FILTER -> {
                             PanelHeader(personCaption(personStatus, lang), tr("รีเซ็ต", "Reset"), changed && !saving) {
                                 params = BeautyParams()
                             }
@@ -387,7 +377,7 @@ fun EditorScreen(
                             }
                         }
 
-                        1 -> {
+                        TOOL_ADJUST -> {
                             PanelHeader(personCaption(personStatus, lang), tr("รีเซ็ต", "Reset"), changed && !saving) {
                                 params = BeautyParams()
                             }
@@ -400,51 +390,28 @@ fun EditorScreen(
                         }
 
                         else -> {
-                            val m = mode
-                            if (m == null) {
-                                PanelHeader(tr("เลือกโหมดรีทัช", "Choose a retouch mode"), tr("รีเซ็ต", "Reset"), changed && !saving) {
-                                    params = BeautyParams()
-                                }
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState())
-                                        .padding(horizontal = 12.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    RETOUCH_MODES.forEach { rm ->
-                                        ModeButton(
-                                            mode = rm.id,
-                                            label = if (lang == "th") rm.nameTh else rm.nameEn,
-                                            onClick = { mode = rm.id }
-                                        )
-                                    }
-                                }
-                            } else {
-                                ModeHeader(
-                                    title = modeName(m, lang),
-                                    resetLabel = tr("รีเซ็ต", "Reset"),
-                                    canReset = changed && !saving,
-                                    onBack = { mode = null },
-                                    onReset = { params = BeautyParams() }
-                                )
-                                Spacer(modifier = Modifier.height(4.dp))
-                                ModePanel(
-                                    mode = m,
-                                    lang = lang,
-                                    params = params,
-                                    update = { f -> update(f) },
-                                    faceReady = faceReady,
-                                    personReady = personReady,
-                                    makeupTab = makeupTab,
-                                    onMakeupTab = { makeupTab = it },
-                                    brushKind = brushKind,
-                                    onBrushKind = { brushKind = it },
-                                    brushSize = brushSize,
-                                    onBrushSize = { brushSize = it }
-                                )
-                            }
+                            ToolHeader(
+                                title = modeName(t, lang),
+                                status = toolStatus(t, faces, personStatus, lang),
+                                resetLabel = tr("รีเซ็ต", "Reset"),
+                                canReset = changed && !saving,
+                                onReset = { params = BeautyParams() }
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            ModePanel(
+                                mode = t,
+                                lang = lang,
+                                params = params,
+                                update = { f -> update(f) },
+                                faceReady = faceReady,
+                                personReady = personReady,
+                                makeupTab = makeupTab,
+                                onMakeupTab = { makeupTab = it },
+                                brushKind = brushKind,
+                                onBrushKind = { brushKind = it },
+                                brushSize = brushSize,
+                                onBrushSize = { brushSize = it }
+                            )
                         }
                     }
                 }
@@ -507,6 +474,17 @@ private fun FilterThumb(name: String, thumb: Bitmap?, selected: Boolean, onClick
             maxLines = 1,
             textAlign = TextAlign.Center
         )
+    }
+}
+
+/** ข้อความสถานะบนหัวเครื่องมือ: โหมดที่ใช้ใบหน้าบอกจำนวนใบหน้า โหมดที่ใช้ตัวคนบอกสถานะตัวคน */
+private fun toolStatus(tool: Int, faces: List<FaceGeo>?, personStatus: Int, lang: String): String = when (tool) {
+    1, 10 -> personCaption(personStatus, lang)
+    12 -> ""
+    else -> when {
+        faces == null -> if (lang == "th") "กำลังหาใบหน้า..." else "Looking for faces..."
+        faces.isEmpty() -> if (lang == "th") "ไม่พบใบหน้า" else "No face found"
+        else -> if (lang == "th") "พบใบหน้า ${faces.size} คน" else "Found ${faces.size} face(s)"
     }
 }
 

@@ -187,7 +187,7 @@ fun RetouchIcon(kind: Int, tint: Color, modifier: Modifier = Modifier) {
                 spark(12f, 12f, 3.4f)
             }
             // 12 รีทัช: พู่กันเฉียงกับจุดที่ลบ
-            else -> {
+            12 -> {
                 drawLine(
                     tint, Offset(5f * u, 19f * u), Offset(14f * u, 10f * u),
                     strokeWidth = 2.4f * u, cap = StrokeCap.Round
@@ -200,6 +200,30 @@ fun RetouchIcon(kind: Int, tint: Color, modifier: Modifier = Modifier) {
                 dot(10f, 4.6f, 0.75f)
                 dot(4.2f, 11f, 0.7f)
             }
+            // 13 ฟิลเตอร์: วงกลมสามวงซ้อนกันเหมือนผสมสี
+            13 -> {
+                circle(9.2f, 9.6f, 5.4f)
+                circle(14.8f, 9.6f, 5.4f)
+                circle(12f, 14.6f, 5.4f)
+                spark(20.4f, 4f, 1.8f)
+            }
+            // 14 ปรับสี: แถบเลื่อนสามเส้นกับปุ่ม
+            14 -> {
+                stroke(path { m(3f, 6f); l(21f, 6f) })
+                stroke(path { m(3f, 12f); l(21f, 12f) })
+                stroke(path { m(3f, 18f); l(21f, 18f) })
+                drawCircle(accent, radius = 2.4f * u, center = Offset(8f * u, 6f * u))
+                drawCircle(accent, radius = 2.4f * u, center = Offset(15f * u, 12f * u))
+                drawCircle(accent, radius = 2.4f * u, center = Offset(10f * u, 18f * u))
+            }
+            // 15 อัปสเกลภาพ: กรอบเล็กขยายไปกรอบใหญ่ด้วยลูกศรเฉียง
+            15 -> {
+                stroke(path { m(4f, 13f); l(12f, 13f); l(12f, 21f); l(4f, 21f); close() })
+                stroke(path { m(14f, 4f); l(20f, 4f); l(20f, 10f) })
+                stroke(path { m(10f, 15f); l(19.5f, 5.5f) })
+                spark(6f, 5.5f, 2f)
+            }
+            else -> Unit
         }
     }
 }

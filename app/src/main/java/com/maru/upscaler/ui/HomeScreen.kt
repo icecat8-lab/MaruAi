@@ -7,13 +7,17 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -30,6 +34,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -106,11 +111,19 @@ fun MaruLogo(size: Dp, modifier: Modifier = Modifier) {
     }
 }
 
-/** หน้าหลักตอนเปิดแอป: โลโก้ใหญ่ ชื่อแอป และสองปุ่มใหญ่ (อัปสเกลภาพ / แต่งรูป) */
+/** รหัสพิเศษของปุ่มอัปสเกลบนหน้าหลัก (ที่เหลือคือรหัสเครื่องมือแต่งรูป) */
+internal const val HOME_UPSCALE = -1
+
+/** เมนูบนหน้าหลัก เรียงเป็นตาราง 4 คอลัมน์: อัปสเกลภาพ ฟิลเตอร์ ปรับสี แล้วตามด้วย 13 โหมดรีทัช */
+private val HOME_ITEMS: List<Int> = listOf(HOME_UPSCALE, TOOL_FILTER, TOOL_ADJUST) + (0..12)
+
+/**
+ * หน้าหลักตอนเปิดแอป: โลโก้ ชื่อแอป และเมนูแยกทุกเครื่องมือเป็นปุ่มของตัวเอง
+ * อัปสเกลภาพ -> ไปหน้าอัปสเกล; เครื่องมืออื่น -> เลือกรูปแล้วเปิดหน้าแต่งรูปตรงเครื่องมือนั้น
+ */
 @Composable
-fun HomeContent(lang: String, onUpscale: () -> Unit, onEdit: () -> Unit) {
+fun HomeContent(lang: String, onUpscale: () -> Unit, onTool: (Int) -> Unit) {
     val cs = MaterialTheme.colorScheme
-    fun tr(th: String, en: String) = if (lang == "th") th else en
 
     var shown by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { shown = true }
@@ -121,47 +134,88 @@ fun HomeContent(lang: String, onUpscale: () -> Unit, onEdit: () -> Unit) {
     )
 
     Column(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 28.dp),
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Spacer(modifier = Modifier.weight(1f))
-
+        Spacer(modifier = Modifier.height(4.dp))
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier.graphicsLayer {
                 alpha = appear
-                val sc = 0.9f + 0.1f * appear
+                val sc = 0.92f + 0.08f * appear
                 scaleX = sc
                 scaleY = sc
             }
         ) {
-            MaruLogo(size = 200.dp)
-            Spacer(modifier = Modifier.height(28.dp))
+            MaruLogo(size = 96.dp)
+            Spacer(modifier = Modifier.height(14.dp))
             Text(
                 text = "Maru AI",
                 color = cs.onBackground,
-                fontSize = 38.sp,
+                fontSize = 30.sp,
                 fontWeight = FontWeight.Bold
             )
         }
+        Spacer(modifier = Modifier.height(24.dp))
 
-        Spacer(modifier = Modifier.weight(1.1f))
+        HOME_ITEMS.chunked(4).forEach { rowItems ->
+            Row(modifier = Modifier.fillMaxWidth()) {
+                rowItems.forEach { item ->
+                    HomeTile(
+                        item = item,
+                        lang = lang,
+                        modifier = Modifier.weight(1f),
+                        onClick = { if (item == HOME_UPSCALE) onUpscale() else onTool(item) }
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(14.dp))
+        }
 
-        IosButton(
-            text = tr("อัปสเกลภาพ", "Upscale Image"),
-            onClick = onUpscale,
-            modifier = Modifier.fillMaxWidth()
-        )
-        Spacer(modifier = Modifier.height(12.dp))
-        IosButton(
-            text = tr("แต่งรูป", "Edit photo"),
-            onClick = onEdit,
-            filled = false,
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(6.dp))
         Text(text = "© 2026 icecat", fontSize = 13.sp, color = cs.onSurfaceVariant)
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(16.dp))
+    }
+}
+
+@Composable
+private fun HomeTile(item: Int, lang: String, modifier: Modifier, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val primary = item == HOME_UPSCALE
+    val kind = if (primary) 15 else item
+    val label = if (primary) (if (lang == "th") "อัปสเกลภาพ" else "Upscale") else toolName(item, lang)
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier.iosClickable(pressedScale = 0.94f, role = Role.Button, onClick = onClick)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(64.dp)
+                .clip(CircleShape)
+                .then(
+                    if (primary) Modifier.background(Brush.linearGradient(listOf(Color(0xFF0052D4), Color(0xFF00B4E6))))
+                    else Modifier.background(cs.surfaceVariant)
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            RetouchIcon(
+                kind = kind,
+                tint = if (primary) Color.White else cs.onBackground,
+                modifier = Modifier.size(30.dp)
+            )
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = label,
+            color = cs.onSurface,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            modifier = Modifier.height(32.dp)
+        )
     }
 }

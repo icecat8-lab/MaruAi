@@ -53,7 +53,7 @@ internal object FaceOps {
         for (pts in listOf(m.leftEyePts, m.rightEyePts)) {
             if (pts.size < 3) continue
             val box = bounds(pts)
-            val mask = Masks.build(w, h, box[0] - 3f, box[1] - 3f, box[2] + 3f, box[3] + 3f, 1, false) { canvas, paint ->
+            val mask = Masks.build(w, h, box[0] - 3f, box[1] - 3f, box[2] + 3f, box[3] + 3f, 1, false, soften = false) { canvas, paint ->
                 canvas.drawPath(hullPathPx(pts, 1.05f), paint)
             } ?: continue
             for (yy in 0 until mask.rh) {
@@ -101,19 +101,19 @@ internal object FaceOps {
             val mask = Masks.build(w, h, left, top, right, bottom, 2, true) { c, p ->
                 // สองข้างสันจมูก
                 for (s in listOf(-1f, 1f)) {
-                    Masks.softEllipse(c, p, m.noseCx + s * 0.075f * fw, midNoseY, 0.028f * fw, max(4f, (botY - topY) / 2f), 0f)
+                    Masks.softEllipse(c, p, m.noseCx + s * 0.075f * fw, midNoseY, 0.045f * fw, max(4f, (botY - topY) / 2f), 0f)
                 }
                 // โหนกแก้มด้านล่าง ลากเฉียงจากข้างหูลงมุมปาก
                 for (ch in m.cheeks) {
                     val out = if (ch.x < m.axisX) -1f else 1f
-                    Masks.softEllipse(c, p, ch.x + out * 0.06f * fw, ch.y + 0.07f * fh, 0.14f * fw, 0.045f * fh, -out * 22f)
+                    Masks.softEllipse(c, p, ch.x + out * 0.06f * fw, ch.y + 0.07f * fh, 0.16f * fw, 0.06f * fh, -out * 22f)
                 }
                 // มุมกราม
                 for (s in listOf(-1f, 1f)) {
                     Masks.softEllipse(c, p, m.axisX + s * 0.38f * fw, m.minY + 0.78f * fh, 0.07f * fw, 0.10f * fh, 0f)
                 }
             }
-            if (mask != null) blendMask(px, w, h, mask, shadow * 0.32f, skin, true)
+            if (mask != null) blendMask(px, w, h, mask, shadow * 0.22f, skin, true)
         }
         if (light > 0f) {
             val mask = Masks.build(w, h, left, top, right, bottom, 2, true) { c, p ->
@@ -127,7 +127,7 @@ internal object FaceOps {
                     Masks.softEllipse(c, p, ch.x + out * 0.03f * fw, ch.y - 0.06f * fh, 0.12f * fw, 0.04f * fh, -out * 18f)
                 }
             }
-            if (mask != null) blendMask(px, w, h, mask, light * 0.30f, skin, false)
+            if (mask != null) blendMask(px, w, h, mask, light * 0.22f, skin, false)
         }
     }
 
@@ -144,8 +144,8 @@ internal object FaceOps {
                 val i = y * w + x
                 val c = px[i]
                 if (darken) {
-                    val f = 1f - a
-                    px[i] = Px.pack(Px.r(c) * f, Px.g(c) * f, Px.b(c) * f)
+                    // เงาโทนอุ่น (ลดน้ำเงิน/เขียวมากกว่าแดง) ไม่ให้เป็นสีเทาสกปรก
+                    px[i] = Px.pack(Px.r(c) * (1f - a * 0.70f), Px.g(c) * (1f - a * 0.95f), Px.b(c) * (1f - a * 1.15f))
                 } else {
                     px[i] = Px.pack(
                         Px.r(c) + (255f - Px.r(c)) * a,
